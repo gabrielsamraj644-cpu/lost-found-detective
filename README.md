@@ -1,4 +1,4 @@
-# Lost &amp; Found Detective
+# Lost & Found Detective
 
 An agentic AI platform that reunites people with their belongings.
 
