@@ -85,6 +85,12 @@ export function toPublicReport(report: ItemReport): PublicReport {
 export function toPublicMatch(match: MatchCandidate): MatchCandidate {
   return {
     ...match,
+    // The collection code and handover are for the owner and the desk, never
+    // the public listing. Blanking them here closes the network-tab shortcut
+    // that would otherwise let anyone collect a confirmed item.
+    claimCode: null,
+    handover: null,
+    collectedAt: null,
     challenges: match.challenges.map((challenge) => ({
       id: challenge.id,
       question: challenge.question,

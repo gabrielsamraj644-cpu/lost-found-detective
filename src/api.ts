@@ -5,12 +5,17 @@
  * error handling stays consistent.
  */
 import type {
+  AdminClaimResponse,
+  AdminSession,
+  AdminStats,
   ClaimResponse,
   CreateReportResponse,
   HealthResponse,
+  ItemReport,
   MatchCandidate,
   PublicReport,
   SearchResponse,
+  StudentReportResponse,
   VerifyResponse,
 } from "../shared/types.ts";
 
@@ -78,8 +83,6 @@ export const api = {
   reports: (kind?: "lost" | "found") =>
     request<{ reports: PublicReport[] }>(`/api/reports${kind ? `?kind=${kind}` : ""}`),
 
-  matches: () => request<{ matches: MatchCandidate[] }>("/api/matches"),
-
   search: (params: SearchParams) => {
     const query = new URLSearchParams();
     if (params.q?.trim()) query.set("q", params.q.trim());
@@ -102,4 +105,52 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ answers }),
     }),
+
+  // ---- student portal: no account, just the reference code ----------------
+  studentReport: (reference: string) =>
+    request<StudentReportResponse>(
+      `/api/student/reports/${encodeURIComponent(reference.trim())}`,
+    ),
+
+  // ---- staff portal: cookie session --------------------------------------
+  adminSession: () => request<AdminSession>("/api/admin/session"),
+
+  adminLogin: (username: string, password: string) =>
+    request<AdminSession>("/api/admin/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }),
+
+  adminLogout: () => request<AdminSession>("/api/admin/logout", { method: "POST" }),
+
+  adminStats: () => request<AdminStats>("/api/admin/stats"),
+
+  adminReports: () => request<{ reports: ItemReport[] }>("/api/admin/reports"),
+
+  adminMatches: () => request<{ matches: MatchCandidate[] }>("/api/admin/matches"),
+
+  approveMatch: (id: string) =>
+    request<{ match: MatchCandidate }>(`/api/admin/matches/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+    }),
+
+  rejectMatch: (id: string) =>
+    request<{ match: MatchCandidate }>(`/api/admin/matches/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+    }),
+
+  revokeMatch: (id: string) =>
+    request<{ match: MatchCandidate }>(`/api/admin/matches/${encodeURIComponent(id)}/revoke`, {
+      method: "POST",
+    }),
+
+  adminClaim: (code: string) =>
+    request<AdminClaimResponse>(`/api/admin/claims/${encodeURIComponent(code.trim())}`),
+
+  collectClaim: (code: string) =>
+    request<AdminClaimResponse>(
+      `/api/admin/claims/${encodeURIComponent(code.trim())}/collect`,
+      { method: "POST" },
+    ),
 };

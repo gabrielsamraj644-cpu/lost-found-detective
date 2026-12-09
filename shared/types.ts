@@ -97,6 +97,11 @@ export interface ItemReport {
   reporterContact: string;
   status: ReportStatus;
   createdAt: string;
+  /**
+   * Short code given only to the reporter, so they can track their own report
+   * and collect a code without an account. Never included in public views.
+   */
+  reference?: string;
 }
 
 export const createReportSchema = z.object({
@@ -152,6 +157,8 @@ export interface MatchCandidate {
   handover: string | null;
   /** Collection code issued once ownership is confirmed. */
   claimCode: string | null;
+  /** When the item was handed over, if the desk has completed the handover. */
+  collectedAt?: string | null;
   /** Ownership attempts used so far; capped so answers cannot be brute-forced. */
   attempts: number;
 }
@@ -181,8 +188,44 @@ export interface NotifyInput {
 /** Payload returned by POST /api/reports. */
 export interface CreateReportResponse {
   report: ItemReport;
+  /** Shown once to the reporter so they can track this report without an account. */
+  reference: string;
   trace: AgentTrace[];
   matches: MatchCandidate[];
+}
+
+/** What a reporter sees when they look up their own reference code. */
+export interface StudentClaim {
+  claimCode: string;
+  handover: string;
+  collectedAt: string | null;
+  counterpart: PublicReport | null;
+}
+
+export interface StudentReportResponse {
+  report: PublicReport;
+  reference: string;
+  claim: StudentClaim | null;
+}
+
+export interface AdminStats {
+  reports: { total: number; open: number; matched: number; resolved: number };
+  matches: { total: number; confirmed: number; pending: number; collected: number };
+}
+
+export interface AdminSession {
+  authenticated: boolean;
+  user?: string;
+}
+
+/** What staff see when they look up a collection code. */
+export interface AdminClaimResponse {
+  claimCode: string;
+  lostItem: PublicReport;
+  foundItem: PublicReport;
+  collectorName: string;
+  handover: string;
+  collectedAt: string | null;
 }
 
 /** Payload returned by POST /api/matches/:id/verify. */

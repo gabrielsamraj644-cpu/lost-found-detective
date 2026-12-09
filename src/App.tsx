@@ -2,66 +2,93 @@ import { useCallback, useEffect, useState } from "react";
 import type {
   AgentTrace,
   HealthResponse,
-  MatchCandidate,
   PublicReport,
   SearchHit,
-  VerifyResponse,
 } from "../shared/types.ts";
 import { api, ApiError } from "./api.ts";
 import { Header } from "./components/Header.tsx";
 import { Hero } from "./components/Hero.tsx";
 import { HowItWorks } from "./components/HowItWorks.tsx";
-import { DeskPanel } from "./components/DeskPanel.tsx";
+import { AdminPortal } from "./components/AdminPortal.tsx";
+import { MyReports } from "./components/MyReports.tsx";
 import { Reveal } from "./components/Reveal.tsx";
 import { ReportForm, type ReportDraft } from "./components/ReportForm.tsx";
 import { PipelineTrace } from "./components/PipelineTrace.tsx";
-import { MatchCard } from "./components/MatchCard.tsx";
-import {
-  SearchPanel,
-  type SearchFilters,
-} from "./components/SearchPanel.tsx";
+import { SearchPanel, type SearchFilters } from "./components/SearchPanel.tsx";
+import { rememberReference } from "./references.ts";
 
-type Tab = "submit" | "matches" | "browse";
+type Tab = "submit" | "my" | "browse";
+type Route = "student" | "staff";
 
 const EMPTY_FILTERS: SearchFilters = { q: "", category: "", location: "", days: "" };
 
+function readRoute(): Route {
+  return window.location.hash.startsWith("#/staff") ? "staff" : "student";
+}
+
 export default function App() {
+  const [route, setRoute] = useState<Route>(() => readRoute());
+
   const [tab, setTab] = useState<Tab>("submit");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [reports, setReports] = useState<PublicReport[]>([]);
-  const [matches, setMatches] = useState<MatchCandidate[]>([]);
   const [trace, setTrace] = useState<AgentTrace[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+
+  const [receipt, setReceipt] = useState<{ reference: string; matched: boolean } | null>(null);
+  const [myRefresh, setMyRefresh] = useState(0);
 
   const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS);
   const [results, setResults] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(readRoute());
+      window.scrollTo({ top: 0, behavior: "instant" });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
-      const [healthResponse, reportsResponse, matchesResponse] = await Promise.all([
-        api.health(),
-        api.reports(),
-        api.matches(),
-      ]);
+      const [healthResponse, reportsResponse] = await Promise.all([api.health(), api.reports()]);
       setHealth(healthResponse);
       setReports(reportsResponse.reports);
-      setMatches(matchesResponse.matches);
     } catch (caught) {
       setError(describe(caught));
     }
   }, []);
 
+  // Refresh on the student route too: a hash link back from the staff portal
+  // does not reload the document, so totals would otherwise stay stale.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (route === "student") void refresh();
+  }, [route, refresh]);
 
-  const goTo = (target: string) => {
+  const scrollTo = (target: string) => {
     const node = document.getElementById(target);
     if (node) node.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const navigate = (target: string) => {
+    if (target === "staff") {
+      window.location.hash = "#/staff";
+      return;
+    }
+    if (target === "home") {
+      window.location.hash = "#/";
+      return;
+    }
+    if (route === "staff") {
+      window.location.hash = "#/";
+      window.setTimeout(() => scrollTo(target), 60);
+      return;
+    }
+    scrollTo(target);
   };
 
   const runSearch = useCallback(async (next: SearchFilters) => {
@@ -86,7 +113,7 @@ export default function App() {
     const next: SearchFilters = { ...filters, q: query };
     setFilters(next);
     setTab("browse");
-    goTo("workspace");
+    scrollTo("workspace");
     void runSearch(next);
   };
 
@@ -110,14 +137,17 @@ export default function App() {
       if (draft.photo) form.append("photo", draft.photo);
 
       const result = await api.createReport(form);
+      rememberReference(result.reference);
+      setReceipt({ reference: result.reference, matched: result.matches.length > 0 });
+      setMyRefresh((value) => value + 1);
       setTrace(result.trace);
       setNotice(
         result.matches.length
-          ? `${result.matches.length} possible match${result.matches.length === 1 ? "" : "es"} found. Answer the ownership questions in the Matches tab.`
-          : "Report filed. No match yet — the matching agent re-checks every open report whenever a new one arrives.",
+          ? "Report filed. A possible match went to the lost-and-found desk for review."
+          : "Report filed. No match yet — the desk re-checks every new report against open items.",
       );
       await refresh();
-      setTab("matches");
+      setTab("my");
       return true;
     } catch (caught) {
       setError(describe(caught));
@@ -127,32 +157,15 @@ export default function App() {
     }
   };
 
-  const verify = async (matchId: string, answers: string[]) => {
-    setVerifyingId(matchId);
-    setError(null);
-    try {
-      const result: VerifyResponse = await api.verifyMatch(matchId, answers);
-      setTrace((current) => [...result.trace, ...current].slice(0, 10));
-      setNotice(result.notification);
-      await refresh();
-    } catch (caught) {
-      setError(describe(caught));
-    } finally {
-      setVerifyingId(null);
-    }
-  };
-
-  const reportById = (id: string) => reports.find((report) => report.id === id);
-
   const counts = {
     reports: health?.reports ?? reports.length,
-    matches: health?.matches ?? matches.length,
+    inReview: health?.matches ?? 0,
     resolved: reports.filter((report) => report.status === "resolved").length,
   };
 
   const tabs: Array<[Tab, string]> = [
     ["submit", "Report an item"],
-    ["matches", `Matches · ${matches.length}`],
+    ["my", "My reports"],
     ["browse", "Browse found items"],
   ];
 
@@ -162,135 +175,141 @@ export default function App() {
         Skip to main content
       </a>
 
-      <Header onNavigate={goTo} />
+      <Header onNavigate={navigate} variant={route} />
 
       <main id="main">
-        <Hero counts={counts} onSearch={searchFromHero} />
+        {route === "staff" ? (
+          <AdminPortal />
+        ) : (
+          <>
+            <Hero counts={counts} onSearch={searchFromHero} />
 
-        <HowItWorks />
+            <HowItWorks />
 
-        <section className="workspace" id="workspace">
-          <div className="container">
-            <Reveal>
-              <div className="section-head">
-                <h2 className="display">
-                  The <em>desk</em>.
-                </h2>
-                <p>
-                  File a report, check possible matches, or search what has already been handed in.
-                </p>
-              </div>
-            </Reveal>
-
-            <div className="workspace-shell">
-              <Reveal>
-                <section className="panel" aria-label="Lost and found desk">
-                  <div className="panel-head">
-                    <div>
-                      <h2>Open the desk</h2>
-                      <p>
-                        Reports are public in outline only. Contact details stay private until
-                        ownership is verified.
-                      </p>
-                    </div>
+            <section className="workspace" id="workspace">
+              <div className="container">
+                <Reveal>
+                  <div className="section-head">
+                    <h2 className="display">
+                      The <em>desk</em>.
+                    </h2>
+                    <p>
+                      File a report, keep its reference code, and search what has already been
+                      handed in. Matches are reviewed by staff.
+                    </p>
                   </div>
+                </Reveal>
 
-                  <div className="tab-rail" role="tablist" aria-label="Desk sections">
-                    {tabs.map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        id={`tab-${key}`}
-                        className="tab"
-                        aria-selected={tab === key}
-                        aria-controls={`panel-${key}`}
-                        onClick={() => setTab(key)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="panel-body">
-                    <div role="status" aria-live="polite">
-                      {error && <p className="notice err">{error}</p>}
-                      {notice && !error && <p className="notice ok">{notice}</p>}
-                    </div>
-
-                    {tab === "submit" && (
-                      <div id="panel-submit" role="tabpanel" aria-labelledby="tab-submit">
-                        <ReportForm submitting={submitting} onSubmit={submitReport} />
-                      </div>
-                    )}
-
-                    {tab === "matches" && (
-                      <div
-                        id="panel-matches"
-                        role="tabpanel"
-                        aria-labelledby="tab-matches"
-                        className="match-list"
-                      >
-                        {matches.length === 0 ? (
-                          <p className="empty">
-                            No matches yet. File a report — or a counter-report — and the matching
-                            agent compares it against everything open.
+                <div className="workspace-shell">
+                  <Reveal>
+                    <section className="panel" aria-label="Student lost and found desk">
+                      <div className="panel-head">
+                        <div>
+                          <h2>Open the desk</h2>
+                          <p>
+                            No account needed. Your reference code tracks your report; contact
+                            details stay private.
                           </p>
-                        ) : (
-                          matches.map((match) => (
-                            <MatchCard
-                              key={match.id}
-                              match={match}
-                              lost={reportById(match.lostId)}
-                              found={reportById(match.foundId)}
-                              busy={verifyingId === match.id}
-                              onVerify={(answers) => verify(match.id, answers)}
+                        </div>
+                      </div>
+
+                      <div className="tab-rail" role="tablist" aria-label="Desk sections">
+                        {tabs.map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            role="tab"
+                            id={`tab-${key}`}
+                            className="tab"
+                            aria-selected={tab === key}
+                            aria-controls={`panel-${key}`}
+                            onClick={() => setTab(key)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="panel-body">
+                        <div role="status" aria-live="polite">
+                          {error && <p className="notice err">{error}</p>}
+                          {notice && !error && <p className="notice ok">{notice}</p>}
+                        </div>
+
+                        {receipt && (
+                          <div className="receipt">
+                            <div>
+                              <span className="receipt-label">Your reference code</span>
+                              <span className="receipt-code">{receipt.reference}</span>
+                            </div>
+                            <p>
+                              Keep this. Type it into <strong>My reports</strong> on any device to
+                              see your status and collection code.
+                            </p>
+                            <button
+                              type="button"
+                              className="btn btn-glass btn-sm"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(receipt.reference);
+                              }}
+                            >
+                              Copy code
+                            </button>
+                          </div>
+                        )}
+
+                        {tab === "submit" && (
+                          <div id="panel-submit" role="tabpanel" aria-labelledby="tab-submit">
+                            <ReportForm submitting={submitting} onSubmit={submitReport} />
+                          </div>
+                        )}
+
+                        {tab === "my" && (
+                          <div id="panel-my" role="tabpanel" aria-labelledby="tab-my">
+                            <MyReports refreshKey={myRefresh} />
+                          </div>
+                        )}
+
+                        {tab === "browse" && (
+                          <div id="panel-browse" role="tabpanel" aria-labelledby="tab-browse">
+                            <SearchPanel
+                              filters={filters}
+                              onFilters={setFilters}
+                              onSubmit={() => void runSearch(filters)}
+                              results={results}
+                              busy={searching}
                             />
-                          ))
+                          </div>
                         )}
                       </div>
-                    )}
+                    </section>
+                  </Reveal>
 
-                    {tab === "browse" && (
-                      <div id="panel-browse" role="tabpanel" aria-labelledby="tab-browse">
-                        <SearchPanel
-                          filters={filters}
-                          onFilters={setFilters}
-                          onSubmit={() => void runSearch(filters)}
-                          results={results}
-                          busy={searching}
-                        />
+                  <Reveal className="aside-wrap">
+                    <aside className="panel" aria-label="Agent activity">
+                      <div className="panel-head">
+                        <div>
+                          <h2>Agent activity</h2>
+                          <p>Every decision is logged, step by step.</p>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                </section>
-              </Reveal>
-
-              <Reveal className="aside-wrap">
-                <aside className="panel" aria-label="Agent activity">
-                  <div className="panel-head">
-                    <div>
-                      <h2>Agent activity</h2>
-                      <p>Every decision is logged, step by step.</p>
-                    </div>
-                  </div>
-                  <div className="panel-body">
-                    {trace.length ? (
-                      <PipelineTrace trace={trace} />
-                    ) : (
-                      <p className="empty">
-                        Submit a report to watch the pipeline run: vision → matching →
-                        verification → notification.
-                      </p>
-                    )}
-                  </div>
-                </aside>
-              </Reveal>
-            </div>
-          </div>
-        </section>
-
-        <DeskPanel />
+                      <div className="panel-body">
+                        {trace.length ? (
+                          <PipelineTrace trace={trace} />
+                        ) : (
+                          <p className="empty">
+                            Submit a report to watch the pipeline run: vision → matching →
+                            verification → notification.
+                          </p>
+                        )}
+                      </div>
+                    </aside>
+                  </Reveal>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </main>
 
       <footer className="site-footer">
@@ -300,15 +319,15 @@ export default function App() {
               Lost &amp; Found<span className="brand-dot">.</span>
             </div>
             <p className="footer-text">
-              Built for PromptWars · Best Innovation University. Four agents, one collection code,
-              and no item handed over on a score alone.
+              Built for PromptWars · Best Innovation University. A student portal without
+              accounts, a staff desk with real sign-in, and no item handed over on a score alone.
             </p>
           </div>
           <div className="footer-meta">
             <span>
               {health
                 ? health.gemini === "demo"
-                  ? "Demo mode — no Gemini key configured"
+                  ? "Demo mode — deterministic verification"
                   : `Gemini · ${health.model}`
                 : "Connecting…"}
             </span>

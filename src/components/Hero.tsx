@@ -11,7 +11,7 @@ export function Hero({
   counts,
   onSearch,
 }: {
-  counts: { reports: number; matches: number; resolved: number };
+  counts: { reports: number; inReview: number; resolved: number };
   onSearch: (query: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -64,8 +64,8 @@ export function Hero({
             </div>
             <div className="count-divider" aria-hidden="true" />
             <div className="count">
-              <b>{counts.matches}</b>
-              <span>Matches</span>
+              <b>{counts.inReview}</b>
+              <span>In review</span>
             </div>
             <div className="count-divider" aria-hidden="true" />
             <div className="count">

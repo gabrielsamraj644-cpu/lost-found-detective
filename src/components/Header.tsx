@@ -8,10 +8,20 @@ import { MoonIcon, SunIcon } from "./Icons.tsx";
  * Sticky, but transparent until the page scrolls, so the hero keeps its space.
  * The theme control is a real two-button group: each option is independently
  * labelled and reports `aria-pressed`.
+ *
+ * The student header links to the staff portal; the staff header links back.
+ * Both are hash links, so the whole product is still one static page.
  */
-export function Header({ onNavigate }: { onNavigate: (target: string) => void }) {
+export function Header({
+  onNavigate,
+  variant = "student",
+}: {
+  onNavigate: (target: string) => void;
+  variant?: "student" | "staff";
+}) {
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [stuck, setStuck] = useState(false);
+  const student = variant === "student";
 
   useEffect(() => {
     applyTheme(theme);
@@ -29,15 +39,41 @@ export function Header({ onNavigate }: { onNavigate: (target: string) => void })
   return (
     <header className={`site-header${stuck ? " is-stuck" : ""}`}>
       <div className="container header-inner">
-        <a className="brand" href="#top" onClick={() => onNavigate("top")}>
+        <a
+          className="brand"
+          href={student ? "#top" : "#/"}
+          onClick={(event) => {
+            event.preventDefault();
+            onNavigate(student ? "top" : "home");
+          }}
+        >
           Lost &amp; Found<span className="brand-dot">.</span>
           <span className="brand-sub">Detective</span>
         </a>
 
         <nav className="header-nav" aria-label="Sections">
-          <a href="#how" onClick={() => onNavigate("how")}>How it works</a>
-          <a href="#workspace" onClick={() => onNavigate("workspace")}>Open the desk</a>
-          <a href="#claims" onClick={() => onNavigate("claims")}>Collect an item</a>
+          {student ? (
+            <>
+              <a href="#how" onClick={(event) => { event.preventDefault(); onNavigate("how"); }}>
+                How it works
+              </a>
+              <a href="#workspace" onClick={(event) => { event.preventDefault(); onNavigate("workspace"); }}>
+                My reports
+              </a>
+              <a href="#/staff" onClick={(event) => { event.preventDefault(); onNavigate("staff"); }}>
+                Staff sign-in
+              </a>
+            </>
+          ) : (
+            <>
+              <a href="#staff-top" onClick={(event) => { event.preventDefault(); onNavigate("staff"); }}>
+                Dashboard
+              </a>
+              <a href="#/" onClick={(event) => { event.preventDefault(); onNavigate("home"); }}>
+                Student portal
+              </a>
+            </>
+          )}
         </nav>
 
         <div className="header-actions">
@@ -65,9 +101,9 @@ export function Header({ onNavigate }: { onNavigate: (target: string) => void })
           <button
             type="button"
             className="btn btn-glass btn-sm"
-            onClick={() => onNavigate("workspace")}
+            onClick={() => onNavigate(student ? "workspace" : "home")}
           >
-            Report an item
+            {student ? "Report an item" : "Student view"}
           </button>
         </div>
       </div>

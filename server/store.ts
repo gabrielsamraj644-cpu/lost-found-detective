@@ -7,12 +7,29 @@
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type {
   ItemReport,
   MatchCandidate,
   ReportStatus,
 } from "../shared/types.ts";
+
+/** No O/0 or I/1 — references get read out loud and typed from a screenshot. */
+const REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const REFERENCE_LENGTH = 6;
+
+function newReference(): string {
+  let out = "";
+  for (let i = 0; i < REFERENCE_LENGTH; i += 1) {
+    out += REFERENCE_ALPHABET[randomInt(0, REFERENCE_ALPHABET.length)];
+  }
+  return `RPT-${out}`;
+}
+
+/** "rpt 7k2q9m" and "RPT-7K2Q9M" are the same reference. */
+export function normaliseReference(input: string): string {
+  return input.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
 
 export interface StoreState {
   reports: ItemReport[];
@@ -53,6 +70,7 @@ export class Store {
         matches: matches.map((match) => ({
           ...match,
           attempts: Number.isFinite(match.attempts) ? match.attempts : 0,
+          collectedAt: match.collectedAt ?? null,
         })),
       };
     } catch {
@@ -98,10 +116,26 @@ export class Store {
       id: randomUUID(),
       createdAt: new Date().toISOString(),
       status: "open",
+      reference: input.reference ?? this.uniqueReference(),
     };
     this.state.reports.unshift(report);
     this.scheduleFlush();
     return report;
+  }
+
+  private uniqueReference(): string {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const reference = newReference();
+      if (!this.findByReference(reference)) return reference;
+    }
+    return newReference();
+  }
+
+  findByReference(reference: string): ItemReport | undefined {
+    const wanted = normaliseReference(reference);
+    return this.state.reports.find(
+      (report) => report.reference && normaliseReference(report.reference) === wanted,
+    );
   }
 
   setStatus(id: string, status: ReportStatus): ItemReport | undefined {
@@ -151,6 +185,28 @@ export class Store {
 
   counts(): { reports: number; matches: number } {
     return { reports: this.state.reports.length, matches: this.state.matches.length };
+  }
+
+  stats(): {
+    reports: { total: number; open: number; matched: number; resolved: number };
+    matches: { total: number; confirmed: number; pending: number; collected: number };
+  } {
+    const reports = this.state.reports;
+    const matches = this.state.matches;
+    return {
+      reports: {
+        total: reports.length,
+        open: reports.filter((r) => r.status === "open").length,
+        matched: reports.filter((r) => r.status === "matched").length,
+        resolved: reports.filter((r) => r.status === "resolved").length,
+      },
+      matches: {
+        total: matches.length,
+        confirmed: matches.filter((m) => Boolean(m.claimCode)).length,
+        pending: matches.filter((m) => !m.claimCode && m.verification?.verdict !== "unlikely").length,
+        collected: matches.filter((m) => Boolean(m.collectedAt)).length,
+      },
+    };
   }
 
   /** Used by tests to inspect the raw state. */

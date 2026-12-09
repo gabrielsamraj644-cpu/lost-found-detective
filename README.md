@@ -11,12 +11,21 @@ This project connects them with a four-agent pipeline: **vision → matching →
 notification**. Every step is logged and explained, and no item is handed over on an
 unverified guess.
 
-The public flow mirrors a real lost-and-found desk:
+The product has two portals that mirror a real lost-and-found desk:
+
+**Student portal (no login):**
 
 1. **Search** what has been handed in — free text plus category, place and date filters.
 2. **Report** a lost or found item once; the agents compare it against everything open.
-3. **Verify** ownership by answering questions a stranger could not guess.
-4. **Collect** the item at the desk with the collection code issued on confirmation.
+3. **Track** the report with the short reference code the desk shows on submission.
+4. **Collect** the item with the collection code once staff approve the handover.
+
+**Staff portal (`#/staff`, username + password):**
+
+1. **Review** every report and match, including contact details.
+2. **Approve or reject** a handover; approval issues a collection code and resolves both reports.
+3. **Desk lookup** a code and **mark it collected**.
+4. **Dashboard** totals for open reports, pending matches, approved codes and collected items.
 
 ![Lost & Found Detective hero](docs/hero.jpeg)
 
@@ -37,28 +46,30 @@ users", and coordinates recovery "through a coordinated agentic workflow".
 | Verify ownership through relevant questions | The **verification agent** writes three questions whose answers a real owner would know and a stranger could not guess, then grades the answers. |
 | Notify users | The **notification agent** sets report states and produces a concrete handover plan naming the place, the time and both people. |
 | Coordinated agentic workflow | The **orchestrator** runs the four agents in sequence, isolates failures, retries safely with deterministic fallbacks, and records a timing trace for every step. |
-| Recover the item | A confirmed match issues a **collection code**; the desk redeems it on the *Collect an item* panel. |
+| Recover the item | Staff approve a match in the portal, which issues a **collection code**; the desk redeems it with a signed-in lookup and marks it collected. |
 
-Nothing is returned on a score alone: a match always passes through an ownership check.
+Nothing is returned on a score alone: a match passes through an ownership check and a staff
+decision before a code exists.
 
 ## At a glance
 
 | Signal | Evidence |
 | --- | --- |
-| Full loop, one page | Report a lost/found item → vision + matching → ownership questions → handover plan + collection code → desk lookup. No account wall, so a judge can walk the whole flow in three minutes. |
+| Full loop, one page | Student portal: report → reference code → tracking. Staff portal: review → approve → code → desk collect. The student side needs no account, so a judge can walk the whole flow in three minutes. |
 | Deterministic decision core | Six weighted signals in `shared/matching.ts`; every contribution is shown as a plain-language reason next to the score. |
 | Agentic where it matters | Gemini reads photos and writes/grades ownership questions; a failed or slow call degrades to a deterministic fallback instead of blocking the request. |
-| Tests | **106 tests** across 11 files, no network or API key required (`npm test`). |
+| Tests | **113 tests** across 12 files, no network or API key required (`npm test`). |
 | Accessibility | Lighthouse **100 / 100 / 100** (accessibility, best practices, SEO). |
-| Security | Magic-byte upload checks, PII redaction in public projections, rate limiting, five-attempt ownership cap, CSP and hardened headers. |
-| Performance | Production bundle **181 kB / 58 kB gzip**; in-memory matching at campus scale in single-digit milliseconds (see Benchmarks). |
+| Security | Magic-byte upload checks, PII redaction in public projections, rate limiting, five-attempt ownership cap, signed staff sessions, CSP and hardened headers. |
+| Performance | Production bundle **194 kB / 61 kB gzip**; in-memory matching at campus scale in single-digit milliseconds (see Benchmarks). |
 
 ## How the agents run
 
 ```mermaid
 sequenceDiagram
   autonumber
-  actor R as Reporter
+  actor S as Student
+  actor A as Staff
   participant UI as React SPA
   participant API as Express API
   participant V as Vision agent
@@ -66,24 +77,28 @@ sequenceDiagram
   participant C as Verification agent
   participant N as Notification agent
 
-  R->>UI: Photo + description + place + time
+  S->>UI: Photo + description + place + time
   UI->>API: POST /api/reports (multipart, validated)
   API->>V: Image → structured attributes
   V-->>API: category, colours, brand, marks, visible text, confidence
   API->>M: Rank every opposite-kind report on six signals
   M-->>API: scored candidates + reasons
   API->>C: Write ownership questions for top candidates
-  C-->>API: 3 questions a stranger could not answer
-  API->>N: Set statuses + handover plan
-  N-->>UI: Trace, matches, questions
-  R->>UI: Answers
-  UI->>API: POST /api/matches/:id/verify
-  API->>C: Grade answers (server-side, capped at 5 attempts)
-  C-->>API: confirmed / likely / unlikely
-  API-->>UI: Verdict, handover, collection code (when confirmed)
-  R->>UI: Show code at the desk
-  UI->>API: GET /api/claims/:code
-  API-->>UI: Found item, first name, handover — no contact details
+  C-->>API: Questions a stranger could not answer
+  API->>N: Set statuses + draft the handover
+  N-->>UI: Trace + short reference code (RPT-XXXXXX)
+  S->>UI: Tracks that reference in this browser
+  UI->>API: GET /api/student/reports/:reference
+  API-->>UI: Report status, and a claim only if staff approved it
+  A->>UI: Signs in at #/staff
+  UI->>API: POST /api/admin/login
+  API-->>UI: HttpOnly SameSite=Strict session cookie
+  A->>UI: Reviews the match, approves the handover
+  UI->>API: POST /api/admin/matches/:id/approve
+  API-->>UI: Confirmed verdict, handover plan, collection code
+  S->>UI: Sees the collection code in My reports
+  A->>UI: Looks up the code and marks it collected
+  UI->>API: POST /api/admin/claims/:code/collect
 ```
 
 The scoring engine is deliberately *not* a model: models read the photo and conduct
@@ -94,9 +109,11 @@ the conversation, but the number that orders candidates is reproducible arithmet
 | Data | Where it lives | Who can see it |
 | --- | --- | --- |
 | Title, description, category, colours, place, time, photo | In-memory store (`server/data/state.json` in the demo) | Public projection, but contact details are redacted from free text. |
-| Reporter name and contact | Same record | **Server only.** Never returned by browse, search, match or health endpoints. |
-| Ownership answers / expected detail | Graded in memory, never stored raw in the public match | Server only; the UI sees a verdict and a rationale. |
-| Collection code | Match record | Returned only after a confirmed verdict; desk lookup shows first name + handover. |
+| Reporter name and contact | Same record | **Server only.** Public browse/search return a projection; staff endpoints return them only inside an authenticated session. |
+| Short report reference (`RPT-XXXXXX`) | Report record + the student's `localStorage` | The reporter who holds it. Never included in public report lists. |
+| Ownership questions / expected detail | Match record | Staff review only; public projections blank `expected`. |
+| Collection code | Match record | The reporter's own reference lookup and authenticated staff. Public match lists blank it. |
+| Admin session | In-memory map + HttpOnly cookie | Server issues a random token; the cookie is `SameSite=Strict`, `HttpOnly`, and `Secure` in production. Sessions end when the demo instance sleeps. |
 | Uploaded photo | `server/uploads/` (or `/tmp` on Cloud Run) | Static path only; filename is a random UUID, dotfiles denied. |
 
 The public projection is a single function (`toPublicReport`) rather than a habit spread
@@ -110,7 +127,9 @@ number, and why `tests/claims.test.ts` and `tests/api.test.ts` can assert it dir
 | Fake or renamed upload | Magic-byte check for JPEG/PNG/WebP after upload, 8 MB cap, one file, random UUID names, invalid files deleted. | `tests/hardening.test.ts`, `tests/api.test.ts` (“rejects a renamed non-image”). |
 | Contact leakage through free text | Emails and 10+ digit phone numbers replaced with `[contact hidden]` in the public projection; originals stay server-side. | `tests/claims.test.ts`, `tests/api.test.ts` (“redacts contact details pasted into a description”). |
 | Ownership brute force | Every match records attempts; five failed checks lock the card and point the claimant to staff. Confirmed results cannot be relitigated. | `tests/api.test.ts` (“locks a match after five failed attempts”). |
-| Answer-key leakage | Expected answers stay server-side. Every match response passes through `toPublicMatch`, which keeps the question but blanks `expected`, so the network tab cannot reveal the rubric. | `tests/claims.test.ts`, `tests/api.test.ts`. |
+| Answer-key leakage | Expected answers stay server-side. Public match responses blank `expected`, `claimCode`, `handover` and `collectedAt`; staff endpoints return them only inside an authenticated session. | `tests/claims.test.ts`, `tests/api.test.ts`. |
+| Staff-area takeover | Username/password are compared in constant time; a successful login issues a random 256-bit token in an `HttpOnly`, `SameSite=Strict` cookie. Every staff route calls `requireAdmin`, and login is rate-limited. | `tests/admin.test.ts` (anonymous access, bad password, signed-in access). |
+| Student-reference guessing | References use a 32-character alphabet without O/0/I/1 and a collision check; lookup returns public fields only, plus a collection code that staff already approved. | `tests/admin.test.ts`, `tests/store.test.ts`. |
 | Request flooding | Sliding-window limits on report creation, verification and code lookup, keyed by client IP with `Retry-After`. | `tests/hardening.test.ts` (limiter unit tests). |
 | Prompt injection | Fixed system prompts; report text is passed as data. The grader is explicitly told that answers copied from the public report are evidence *against* ownership. | `server/vision.ts`, `server/verification.ts` prompts. |
 | Cross-site framing / script injection | CSP, `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, no inline event handlers, no user HTML rendered. | Response headers in `server/index.ts`; Lighthouse best-practices 100. |
@@ -161,7 +180,7 @@ larger deployment needs durable multi-instance storage.
 ## Testing
 
 ```bash
-npm test          # 106 tests, no network required
+npm test          # 113 tests, no network required
 npm run test:watch
 ```
 
@@ -182,6 +201,7 @@ build on every push.
 | `tests/client.test.ts` | Browser client error wording: proxy 502, JSON server errors, 413, and network failure |
 | `tests/demo.test.ts` | Netlify boot seed: creates the demo pair and a match, is idempotent, and never touches a populated store |
 | `tests/api.test.ts` | Real HTTP: health, validation failures, JSON 404, spoofed upload rejection, PII redaction, end-to-end match creation, answer grading, attempt cap, `/api/search`, `/api/claims/:code` |
+| `tests/admin.test.ts` | Staff auth (anonymous 401, bad password, session), approve → code → student reference → desk collect, reject/revoke reopening reports, create response reference, unknown reference 404 |
 
 Genuine bugs found and fixed by these tests during the build: a plural-stemming error, an
 under-penalised category conflict, a handover that could omit the owner's name, and a public
@@ -211,7 +231,7 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
 
 ## Efficiency
 
-- **Frontend:** a single Vite bundle, **181 kB uncompressed / 58 kB gzipped**, no UI
+- **Frontend:** a single Vite bundle, **194 kB uncompressed / 61 kB gzipped**, no UI
   framework beyond React, no icon font (inline SVG set), and `loading="lazy"` on
   thumbnails. Validation schemas (zod) are server-only and never reach the browser: the
   client imports its dropdown values from a dependency-free catalogue module.
@@ -314,6 +334,12 @@ npm run dev               # API on :8787, UI on :5173
 No key? Leave `GEMINI_API_KEY` empty (or set `DEMO_MODE=1`) and the whole app still runs
 with deterministic local stand-ins.
 
+The student portal needs no account. The staff portal at `#/staff` uses
+`ADMIN_USER` / `ADMIN_PASSWORD`, with the documented demo fallback
+**`admin` / `desk-demo-2026`** so the live link stays usable. Override both in the
+environment (or in the Netlify site settings) for anything beyond a demo. Sessions are
+in-memory, so scaling to zero signs staff out.
+
 ```bash
 npm run build             # typecheck + SPA bundle + compiled server
 npm start                 # one process serving the API and dist/ on :8080
@@ -393,9 +419,10 @@ Setup:
 3. Deploy. The first request after idle takes a few seconds while the instance starts and
    the demo pair is seeded.
 
-Verify against the Netlify URL: `/api/health` reports two reports and one match, the Matches
-tab shows the demo candidate, and report → verify → collection code → desk works end to end.
-Responses never include answer keys or contact details.
+Verify against the Netlify URL: `/api/health` reports two reports and one match, the staff
+portal at `#/staff` shows the demo candidate, approving it issues a collection code, and the
+desk lookup marks it collected. Responses never include answer keys or contact details in
+public views.
 
 Netlify Server is an Early Access feature; accounts created before 16 December 2026 can use
 it free until 7 January 2027. Cloud Run above remains the primary, production-shaped path;
@@ -438,10 +465,21 @@ photo + description
 | `GET` | `/api/reports?kind=lost\|found` | Public report list (no contact details) |
 | `GET` | `/api/reports/:id` | One public report |
 | `GET` | `/api/search?q=&category=&location=&days=` | Ranked search over found items |
-| `GET` | `/api/claims/:code` | Redeem a collection code at the desk |
-| `GET` | `/api/matches` | Ranked match candidates |
-| `POST` | `/api/reports` | Submit a report (multipart: fields + optional `photo`) |
-| `POST` | `/api/matches/:id/verify` | Grade ownership answers, produce a handover and a code |
+| `GET` | `/api/claims/:code` | Legacy public code lookup (first name + handover only) |
+| `POST` | `/api/reports` | Submit a report; returns its `reference` (multipart: fields + optional `photo`) |
+| `GET` | `/api/student/reports/:reference` | Track one report and see its approved collection code |
+| `POST` | `/api/matches/:id/verify` | Legacy answer grading endpoint (kept for the API and tests) |
+| `POST` | `/api/admin/login` | Staff sign-in; sets the HttpOnly session cookie |
+| `POST` | `/api/admin/logout` | Clear the staff session |
+| `GET` | `/api/admin/session` | Whether the current cookie is signed in |
+| `GET` | `/api/admin/stats` | Dashboard totals |
+| `GET` | `/api/admin/reports` | Every report, including contact details (staff only) |
+| `GET` | `/api/admin/matches` | Every match with codes and answer keys (staff only) |
+| `POST` | `/api/admin/matches/:id/approve` | Approve a handover, issue a code, resolve reports |
+| `POST` | `/api/admin/matches/:id/reject` | Reject a match and reopen both reports |
+| `POST` | `/api/admin/matches/:id/revoke` | Revoke an issued code and reopen both reports |
+| `GET` | `/api/admin/claims/:code` | Desk lookup with both reports (staff only) |
+| `POST` | `/api/admin/claims/:code/collect` | Mark the handover collected |
 
 ### Try it in two minutes
 
@@ -452,38 +490,36 @@ npm run seed     # in a second terminal: creates a demo lost + found pair
 
 Then open <http://localhost:5173>:
 
-1. Type "navy backpack" into the hero search — the found item appears with a fit score.
-2. Open the **Matches** tab; a scored pair is already waiting.
-3. Read the reasons under the score — each one names the signal and the evidence.
-4. Answer the three ownership questions with details a stranger could not know.
-5. Read the verdict, the handover plan and the **collection code**; paste the code into
-   *Collect an item* to see exactly what the desk sees.
+1. **Student portal:** type "navy backpack" into the hero search — the found item appears
+   with a fit score.
+2. File a report, then keep the **RPT-XXXXXX** reference it shows and open **My reports**.
+3. **Staff portal:** open `#/staff` and sign in (`admin` / `desk-demo-2026` by default).
+4. Approve the match; the student's *My reports* view now shows the **LF-XXXX** code.
+5. **Desk lookup** that code and mark it collected.
 
-Or file a fresh report on the **Report an item** tab and watch the agent trace fill in on
-the right. Dark is the default; the header toggles light, and the choice persists.
+No account or password is needed on the student side, and no contact details appear in
+public browse or search. Dark is the default; the header toggles light, and the choice
+persists.
 
 ### Three-minute judging script
 
-1. **0:00 — Open the desk.** Point out the three modes on one page: report, matches, desk.
-   The two seeded reports are the navy backpack pair; the LOST/FOUND chips make the two
-   sides explicit. No login is needed, and no contact details appear anywhere in browse or
-   search.
+1. **0:00 — Student portal.** Point out the three modes: report, **My reports**, browse.
+   There is deliberately **no Matches tab** and no login: matches belong to staff. No
+   contact details appear anywhere in browse or search.
 2. **0:30 — Search.** Type “navy backpack” in the hero search. The found report appears with
    a fit score and named reasons. Change the category filter to show the filter is real.
 3. **0:50 — Report.** Open *Report an item*, choose *I lost something*, attach a photo, and
    submit. The trace on the right fills in vision → matching → verification → notification,
-   with per-agent milliseconds. A failed vision call is shown as a degraded step, not a
-   dead request.
-4. **1:40 — Verify.** Open *Matches*. Read the score next to a plain-language strength
-   label and the evidence list. Answer the three questions **in the order they are asked**
-   with specific non-public detail (12+ words total in demo mode). Gemini marks answers
-   that are swapped between questions as inconsistent. For the seeded backpack persona,
-   usable details are: inside — a black umbrella, a spiral notebook and a blue water bottle;
-   luggage tag — name and hostel room written in black ink; front pocket — a small silver
-   key. A confirmed verdict issues a collection code and a handover plan.
-5. **2:30 — Desk.** Open *Collect an item*, paste the code, and show the desk view: found
-   item, first name only, handover text. The code is normalised, so `lf 7k2q`, `LF7K2Q` and
-   `LF-7K2Q` all work.
+   with per-agent milliseconds. The receipt shows the **RPT-XXXXXX** reference, which is
+   saved in this browser and appears under *My reports*.
+4. **1:40 — Staff sign-in.** Open *Staff sign-in* (`#/staff`) and log in
+   (`admin` / `desk-demo-2026`). The dashboard shows totals; *Reports* shows contact details;
+   *Matches* shows the candidate with both people and the ownership questions. Attempting
+   the same URL in a private window returns `401` until you sign in.
+5. **2:20 — Approve and collect.** Approve the match: a collection code is issued and both
+   reports are resolved. Return to the student portal: *My reports* now shows the code.
+   Back in the staff portal, *Desk lookup* the code, then **Mark collected** — the student
+   view updates to “collected”.
 6. **2:50 — Motion and accessibility.** Toggle the light theme. Nothing depends on animation:
    content renders visible by default, a settle timer snaps it to the final state if frames
    stall, and `prefers-reduced-motion` turns the entrance off.
@@ -493,9 +529,10 @@ the right. Dark is the default; the header toggles light, and the choice persist
 - **Single-instance demo store.** Reports live in memory plus an atomically written JSON
   file, so Cloud Run is deployed with `--max-instances 1`. Production would use Firestore
   or another shared store; the engine and HTTP layer are already separated from `Store`.
-- **No accounts in the public demo.** The desk is a trusted mode rather than an authenticated
-  role. Real collection still requires showing the code in person. Adding Firebase Auth is
-  the next step, not a claim made here.
+- **Staff auth is demo-shaped.** Username/password come from the environment with a documented
+  demo fallback, sessions are held in one process, and the Netlify instance signs staff out
+  when it sleeps. That is deliberate for a no-database demo; a real deployment would use a
+  user store with hashed passwords, a shared session store, and audited roles.
 - **Notifications are in-app.** The notification agent sets statuses and writes a concrete
   handover plan; it does not send email or push. A production build would add a provider.
 - **Uploads are validated, not re-encoded.** Magic bytes, MIME, size and filename are

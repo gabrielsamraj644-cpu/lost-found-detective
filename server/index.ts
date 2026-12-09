@@ -18,6 +18,7 @@ import {
   type CreateReportResponse,
   type HealthResponse,
   type SearchResponse,
+  type StudentReportResponse,
   type VerifyResponse,
 } from "../shared/types.ts";
 import { searchReports } from "../shared/matching.ts";
@@ -26,6 +27,7 @@ import { ingestReport, verifyMatch } from "./pipeline.ts";
 import { visionConfigured, visionModel } from "./vision.ts";
 import { findByClaimCode, firstName, toPublicMatch, toPublicReport } from "./claims.ts";
 import { createRateLimiter, sniffImageMime } from "./hardening.ts";
+import { createAdminRouter } from "./admin.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const UPLOAD_DIR = resolve(process.env.UPLOAD_DIR ?? "server/uploads");
@@ -185,15 +187,56 @@ export function createApp() {
         foundItem: toPublicReport(found),
         collectorName: firstName(lost.reporterName),
         handover: match.handover ?? "",
-        collectedAt: match.createdAt,
+        collectedAt: match.collectedAt ?? match.createdAt,
       });
     },
   );
 
-  app.get("/api/matches", (_req: Request, res: Response) => {
-    // Match cards include challenge questions but never the grader's rubric.
-    res.json({ matches: store.listMatches().map(toPublicMatch) });
-  });
+  /**
+   * Student tracking. A reporter keeps the reference code they were shown and
+   * can check their own report without an account. The response includes the
+   * collection code only when staff have approved a handover.
+   */
+  app.get(
+    "/api/student/reports/:reference",
+    (req: Request, res: Response<StudentReportResponse | { error: string }>) => {
+      const report = store.findByReference(String(req.params.reference));
+      if (!report) {
+        res.status(404).json({ error: "That reference code is not recognised." });
+        return;
+      }
+
+      const match = store
+        .listMatches()
+        .find(
+          (m) =>
+            (m.lostId === report.id || m.foundId === report.id) &&
+            Boolean(m.claimCode) &&
+            Boolean(m.handover),
+        );
+      const counterpart = match
+        ? store.getReport(match.lostId === report.id ? match.foundId : match.lostId)
+        : undefined;
+
+      res.json({
+        report: toPublicReport(report),
+        reference: report.reference ?? "",
+        claim:
+          match && match.claimCode
+            ? {
+                claimCode: match.claimCode,
+                handover: match.handover ?? "",
+                collectedAt: match.collectedAt ?? null,
+                counterpart: counterpart ? toPublicReport(counterpart) : null,
+              }
+            : null,
+      });
+    },
+  );
+
+  // Staff portal API. Sign-in issues the session cookie; every other route in
+  // that router is protected.
+  app.use("/api/admin", createAdminRouter(store));
 
   app.post(
     "/api/reports",
@@ -257,6 +300,7 @@ export function createApp() {
 
       res.status(201).json({
         ...result,
+        reference: result.report.reference ?? "",
         matches: result.matches.map(toPublicMatch),
       });
     },
