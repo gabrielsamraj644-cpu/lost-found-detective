@@ -5,6 +5,7 @@ import {
   generateClaimCode,
   normaliseClaimCode,
   toPublicReport,
+  uniqueClaimCode,
 } from "../server/claims.ts";
 import type { ItemReport, MatchCandidate } from "../shared/types.ts";
 
@@ -52,9 +53,13 @@ describe("generateClaimCode", () => {
     expect(code.slice(3)).not.toMatch(/[01OI]/);
   });
 
-  it("does not repeat codes in practice", () => {
-    const codes = new Set(Array.from({ length: 400 }, () => generateClaimCode()));
-    expect(codes.size).toBe(400);
+  it("never issues a code that is already taken", () => {
+    const taken = generateClaimCode();
+    for (let i = 0; i < 200; i += 1) {
+      const code = uniqueClaimCode([taken]);
+      expect(code).toMatch(/^LF-[A-HJ-NP-Z2-9]{4}$/);
+      expect(normaliseClaimCode(code)).not.toBe(normaliseClaimCode(taken));
+    }
   });
 });
 

@@ -1,49 +1,62 @@
 /**
  * Scroll-in entrance for a block of content.
  *
- * The block slides up a little and releases a brief puff of dust. It is never
- * made transparent, so a frozen renderer cannot leave a washed-out "layer"
- * over the page. Content is visible by default and is only offset once React
- * has committed it; if animation frames never run, it snaps to its final
- * position. IntersectionObserver and a passive scroll check both trigger the
- * entrance, and `prefers-reduced-motion` opts out entirely.
+ * Blocks are assembled out of dust: a cloud of motes converges on the section
+ * while the section itself materialises into place. Content is visible by
+ * default and is only hidden once React has committed, so a renderer with no
+ * JavaScript still shows the page. If animation frames or the observer never
+ * run, the block drops to an "instant" state and simply appears, and a settle
+ * timer guarantees the final state even if a transition stalls halfway.
+ * `prefers-reduced-motion` opts out of both the fade and the dust.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-/** Fraction of the viewport an element must reach before it plays in. */
+/** Fraction of the viewport an element must reach before it assembles. */
 const TRIGGER = 0.92;
-const MOTES = 16;
 
 type Phase = "waiting" | "shown" | "instant";
 
 interface Mote {
+  /** Where the mote lands, in viewport coordinates. */
   x: number;
   y: number;
-  dx: number;
-  dy: number;
+  /** Where it starts, as an offset from the landing point. */
+  fromX: number;
+  fromY: number;
   size: number;
   delay: number;
   color: string;
+  glow: boolean;
 }
 
-/** Sample a short-lived cloud just inside the top edge of the block. */
+/** Only one cloud per scroll gesture — a fast scroll shouldn't spawn hundreds. */
+let lastBurst = 0;
+
+/** Scatter motes around the block; they converge inward to form it. */
 function dustFrom(node: HTMLElement): Mote[] {
   const rect = node.getBoundingClientRect();
   const width = Math.max(80, Math.min(rect.width, window.innerWidth - 24));
   const left = Math.min(Math.max(rect.left, 12), window.innerWidth - width - 12);
   const top = Math.max(rect.top, 0);
-  const height = Math.min(Math.max(rect.height * 0.3, 40), 150);
+  const height = Math.min(Math.max(rect.height * 0.9, 90), window.innerHeight * 0.62);
+  const count = window.innerWidth < 720 ? 36 : 64;
 
-  return Array.from({ length: MOTES }, (_, index) => ({
-    x: left + ((index + 0.5) / MOTES) * width + (Math.random() - 0.5) * 24,
-    y: top + 8 + Math.random() * height,
-    dx: (Math.random() - 0.5) * 64,
-    dy: -18 - Math.random() * 54,
-    size: 2 + Math.random() * 3.8,
-    delay: Math.random() * 140,
-    color: index % 3 === 0 ? "var(--ink)" : "var(--accent)",
-  }));
+  return Array.from({ length: count }, (_, index) => {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 58 + Math.random() * 150;
+    const glow = index % 5 === 0;
+    return {
+      x: left + ((index + 0.5) / count) * width + (Math.random() - 0.5) * 26,
+      y: top + 14 + Math.random() * height,
+      fromX: Math.cos(angle) * radius,
+      fromY: Math.sin(angle) * radius * 0.7 - 24,
+      size: glow ? 3.5 + Math.random() * 3 : 1.8 + Math.random() * 2.8,
+      delay: Math.random() * 200,
+      color: glow || index % 4 === 0 ? "var(--accent)" : "var(--ink)",
+      glow,
+    };
+  });
 }
 
 export function Reveal({
@@ -63,12 +76,15 @@ export function Reveal({
     const rect = node.getBoundingClientRect();
     // Don't puff for blocks that were skipped past off screen.
     if (rect.bottom < 0 || rect.top > window.innerHeight) return;
+    const now = performance.now();
+    if (now - lastBurst < 140) return;
+    lastBurst = now;
     setDust(dustFrom(node));
     window.clearTimeout(dustTimer.current);
-    dustTimer.current = window.setTimeout(() => setDust(null), 1100);
+    dustTimer.current = window.setTimeout(() => setDust(null), 1450);
   };
 
-  // Decide before the first paint whether this block should start offset.
+  // Decide before the first paint whether this block should start hidden.
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -156,12 +172,11 @@ export function Reveal({
     return cleanup;
   }, [phase]);
 
-  // Once the slide has finished, drop to the no-transition state so a stalled
-  // frame can never leave the block halfway offset, and future renders are
-  // cheap.
+  // Once the assembly has finished, drop to the no-transition state so a
+  // stalled frame can never leave the block half-faded or half-offset.
   useEffect(() => {
     if (phase !== "shown") return;
-    const settle = window.setTimeout(() => setPhase("instant"), 1200);
+    const settle = window.setTimeout(() => setPhase("instant"), 1300);
     return () => window.clearTimeout(settle);
   }, [phase]);
 
@@ -187,8 +202,9 @@ export function Reveal({
                     height: mote.size,
                     background: mote.color,
                     animationDelay: `${mote.delay}ms`,
-                    "--dx": `${mote.dx}px`,
-                    "--dy": `${mote.dy}px`,
+                    boxShadow: mote.glow ? "0 0 10px 1px var(--accent)" : undefined,
+                    "--from-x": `${mote.fromX}px`,
+                    "--from-y": `${mote.fromY}px`,
                   } as React.CSSProperties
                 }
               />

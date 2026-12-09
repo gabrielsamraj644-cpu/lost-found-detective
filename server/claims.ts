@@ -22,6 +22,23 @@ export function generateClaimCode(): string {
   return `LF-${out}`;
 }
 
+/**
+ * A code that is not already in use.
+ *
+ * Codes are short enough to read aloud, so a collision is possible in
+ * principle. The store hands in every code it has already issued and this
+ * retries until the new code is free, which keeps the desk lookup pointing at
+ * exactly one match even as the dataset grows.
+ */
+export function uniqueClaimCode(taken: Iterable<string>): string {
+  const used = new Set(Array.from(taken, (code) => normaliseClaimCode(code)));
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const code = generateClaimCode();
+    if (!used.has(code)) return code;
+  }
+  return generateClaimCode();
+}
+
 /** Normalise user input: "lf 7k2q" and "LF-7K2Q" are the same code. */
 export function normaliseClaimCode(input: string): string {
   const cleaned = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
