@@ -1686,9 +1686,56 @@ select.control {
 
 /* ==========================================================================
    Motion
-   Entrances are transition-driven on interactive surfaces only. Nothing on
-   the page is hidden while it waits for a frame to render.
+   Content is visible by default; `.reveal` opts into a scroll entrance only
+   once React has mounted, and prefers-reduced-motion disables it.
    ========================================================================== */
+
+.reveal {
+  transition:
+    opacity 720ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 720ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Snap to hidden: the entrance should not animate *out* on first paint. */
+.reveal[data-reveal="hidden"] {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0);
+  will-change: opacity, transform;
+  transition: none;
+}
+
+/* Frames aren't running (background tab, frozen renderer): just show it. */
+.reveal[data-reveal="instant"] {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+
+/* Steps arrive one after another, not all at once. */
+.step-grid > .reveal:nth-child(2) {
+  transition-delay: 90ms;
+}
+
+.step-grid > .reveal:nth-child(3) {
+  transition-delay: 180ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .reveal[data-reveal="hidden"],
+  .reveal[data-reveal="instant"] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+@media print {
+  .reveal[data-reveal="hidden"] {
+    opacity: 1;
+    transform: none;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   html {

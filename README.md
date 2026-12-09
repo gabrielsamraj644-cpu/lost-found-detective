@@ -101,8 +101,10 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
 - Every input has a visible `<label>` or a documented `aria-labelledby`; errors are linked
   with `aria-describedby` and announced with `role="alert"`.
 - Status, match outcomes and desk lookups use `aria-live="polite"`.
-- A visible 3px focus ring on every interactive element; `prefers-reduced-motion` disables
-  all transitions, and no content depends on an animation to become visible.
+- A visible 3px focus ring on every interactive element. `prefers-reduced-motion` disables
+  all transitions. Sections fade and rise in on scroll, but content is never *dependent* on
+  that motion: it renders visible by default, is only hidden after React mounts, and falls
+  back to an instant, fully visible state if animation frames or the observer don't run.
 - Colour is never the only signal: scores carry a plain-language label ("Very strong
   match"), and every trace step has an icon *and* a text status.
 - Both themes meet WCAG AA contrast, enforced by bumping muted text and the accent until
