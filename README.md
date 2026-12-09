@@ -379,6 +379,9 @@ billing account, and no API key required.
 - Netlify empties `/tmp` when an instance stops and scales to zero after idle minutes, so
   `seedDemo` inserts the demo lost/found pair whenever the store is empty. It is
   idempotent, so a warm instance is never modified.
+- The entry runs the API in demo mode (`DEMO_MODE=1`) unless explicitly overridden. Question
+  generation and answer grading are then deterministic and local, so the seeded match always
+  reaches a collection code without a model call, an API key or billing.
 
 Setup:
 

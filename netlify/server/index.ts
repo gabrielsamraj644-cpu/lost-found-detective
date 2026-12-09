@@ -16,6 +16,12 @@ process.env.STATE_FILE = STATE_FILE;
 process.env.UPLOAD_DIR = UPLOAD_DIR;
 // The entry starts the listener itself, after the store is ready.
 process.env.NO_AUTO_LISTEN = "1";
+// A live-demo instance must not depend on a model call: a configured but
+// unreachable model makes the verifier fall back to "likely" and withholds the
+// collection code, so the seeded demo can never reach the desk. Demo mode uses
+// the deterministic question set and the local grader, so the whole loop works
+// without billing. An explicit DEMO_MODE still wins if a working model is wired.
+process.env.DEMO_MODE ??= "1";
 
 mkdirSync(UPLOAD_DIR, { recursive: true });
 
