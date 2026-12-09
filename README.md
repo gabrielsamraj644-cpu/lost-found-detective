@@ -48,7 +48,7 @@ Nothing is returned on a score alone: a match always passes through an ownership
 | Full loop, one page | Report a lost/found item → vision + matching → ownership questions → handover plan + collection code → desk lookup. No account wall, so a judge can walk the whole flow in three minutes. |
 | Deterministic decision core | Six weighted signals in `shared/matching.ts`; every contribution is shown as a plain-language reason next to the score. |
 | Agentic where it matters | Gemini reads photos and writes/grades ownership questions; a failed or slow call degrades to a deterministic fallback instead of blocking the request. |
-| Tests | **99 tests** across 9 files, no network or API key required (`npm test`). |
+| Tests | **103 tests** across 10 files, no network or API key required (`npm test`). |
 | Accessibility | Lighthouse **100 / 100 / 100** (accessibility, best practices, SEO). |
 | Security | Magic-byte upload checks, PII redaction in public projections, rate limiting, five-attempt ownership cap, CSP and hardened headers. |
 | Performance | Production bundle **181 kB / 58 kB gzip**; in-memory matching at campus scale in single-digit milliseconds (see Benchmarks). |
@@ -161,7 +161,7 @@ larger deployment needs durable multi-instance storage.
 ## Testing
 
 ```bash
-npm test          # 99 tests, no network required
+npm test          # 103 tests, no network required
 npm run test:watch
 ```
 
@@ -179,6 +179,7 @@ build on every push.
 | `tests/store.test.ts` | IDs, ordering, filtering, status changes, match lookup, counts |
 | `tests/handover.test.ts` | Handover text content and a check that contact details never leak into it |
 | `tests/hardening.test.ts` | Image magic bytes, contact-detail redaction, sliding-window rate limiting |
+| `tests/client.test.ts` | Browser client error wording: proxy 502, JSON server errors, 413, and network failure |
 | `tests/api.test.ts` | Real HTTP: health, validation failures, JSON 404, spoofed upload rejection, PII redaction, end-to-end match creation, answer grading, attempt cap, `/api/search`, `/api/claims/:code` |
 
 Genuine bugs found and fixed by these tests during the build: a plural-stemming error, an
