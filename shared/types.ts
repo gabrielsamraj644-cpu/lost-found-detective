@@ -1,0 +1,218 @@
+/**
+ * Shared domain types.
+ *
+ * These are used by the server (agents, matching engine) and the browser
+ * (forms, result cards), so they contain no runtime dependencies beyond zod.
+ */
+import { z } from "zod";
+
+export const ITEM_KINDS = ["lost", "found"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+
+export const REPORT_STATUSES = ["open", "matched", "resolved"] as const;
+export type ReportStatus = (typeof REPORT_STATUSES)[number];
+
+/** Canonical colour families so "maroon" and "dark red" compare equal. */
+export const COLOR_FAMILIES = [
+  "black",
+  "white",
+  "grey",
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "blue",
+  "purple",
+  "pink",
+  "brown",
+  "gold",
+  "silver",
+  "multi",
+] as const;
+export type ColorFamily = (typeof COLOR_FAMILIES)[number];
+
+/** Item categories used for hard and soft filtering. */
+export const CATEGORIES = [
+  "id-card",
+  "phone",
+  "laptop",
+  "bag",
+  "wallet",
+  "keys",
+  "book",
+  "clothing",
+  "accessory",
+  "other",
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** Attributes the vision agent extracts from a photo. */
+export interface VisionAttributes {
+  category: Category;
+  colors: string[];
+  brand: string | null;
+  material: string | null;
+  /** Short noun phrases that would identify this specific item. */
+  distinctiveMarks: string[];
+  /** Any text visible in the photo, e.g. a name on an ID card. */
+  visibleText: string[];
+  /** One-sentence physical description in neutral language. */
+  summary: string;
+  /** 0..1 — how confident the model is that it identified the object. */
+  confidence: number;
+}
+
+/**
+ * A string list that tolerates what models actually return.
+ *
+ * Models sometimes answer with a single string, a comma-separated string, or
+ * null instead of an array. Coercing here keeps a valid analysis from being
+ * thrown away over a shape detail.
+ */
+const stringList = z
+  .union([z.array(z.string()), z.string(), z.null(), z.undefined()])
+  .transform((value): string[] => {
+    if (value === null || value === undefined) return [];
+    if (Array.isArray(value)) {
+      return value.map((item) => String(item).trim()).filter(Boolean);
+    }
+    return value
+      .split(/[,;\n]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  });
+
+/** Optional text: models omit keys they have nothing to say about. */
+const nullableText = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((value) => (value && value.trim() ? value.trim() : null));
+
+export const visionSchema = z.object({
+  category: z.union([z.string(), z.undefined()]).transform((v) => v ?? "other"),
+  colors: stringList,
+  brand: nullableText,
+  material: nullableText,
+  distinctiveMarks: stringList,
+  visibleText: stringList,
+  summary: z.union([z.string(), z.undefined()]).transform((v) => v ?? ""),
+  confidence: z.coerce.number().min(0).max(1).catch(0.4),
+});
+
+/** A single lost or found report. */
+export interface ItemReport {
+  id: string;
+  kind: ItemKind;
+  title: string;
+  description: string;
+  category: Category;
+  colors: string[];
+  brand: string | null;
+  distinctiveMarks: string[];
+  location: string;
+  /** ISO timestamp of when the item was lost or found. */
+  occurredAt: string;
+  /** Server-local path to the uploaded photo, if any. */
+  photoUrl: string | null;
+  vision: VisionAttributes | null;
+  reporterName: string;
+  reporterContact: string;
+  status: ReportStatus;
+  createdAt: string;
+}
+
+export const createReportSchema = z.object({
+  kind: z.enum(ITEM_KINDS),
+  title: z.string().trim().min(3, "Give the item a short title").max(120),
+  description: z
+    .string()
+    .trim()
+    .min(10, "Describe the item in at least 10 characters")
+    .max(1200),
+  category: z.enum(CATEGORIES),
+  colors: z.array(z.string()).max(6).default([]),
+  brand: z.string().trim().max(60).optional(),
+  distinctiveMarks: z.array(z.string()).max(10).default([]),
+  location: z.string().trim().min(2, "Where was it lost or found?").max(160),
+  occurredAt: z.string().min(4, "When was it lost or found?"),
+  reporterName: z.string().trim().min(1, "Your name is required").max(80),
+  reporterContact: z
+    .string()
+    .trim()
+    .min(3, "Add an email or phone number so you can be contacted")
+    .max(120),
+});
+
+export type CreateReportInput = z.infer<typeof createReportSchema>;
+
+/** One line of the agent pipeline, shown live in the UI. */
+export interface AgentTrace {
+  agent: "vision" | "matching" | "verification" | "notification" | "orchestrator";
+  status: "started" | "completed" | "skipped" | "failed";
+  summary: string;
+  ms: number;
+}
+
+/** Why two reports were considered a possible match. */
+export interface MatchReason {
+  label: string;
+  detail: string;
+  /** Contribution to the final score, 0..1. */
+  weight: number;
+}
+
+export interface MatchCandidate {
+  id: string;
+  lostId: string;
+  foundId: string;
+  score: number;
+  reasons: MatchReason[];
+  createdAt: string;
+  /** Ownership questions generated by the verification agent. */
+  challenges: Challenge[];
+  verification: VerificationResult | null;
+  handover: string | null;
+}
+
+export interface Challenge {
+  id: string;
+  question: string;
+  /** Guidance for the grader — what a genuine owner would know. */
+  expected: string;
+}
+
+export type Verdict = "confirmed" | "likely" | "unlikely";
+
+export interface VerificationResult {
+  verdict: Verdict;
+  confidence: number;
+  rationale: string;
+}
+
+export interface NotifyInput {
+  candidate: MatchCandidate;
+  lost: ItemReport;
+  found: ItemReport;
+  result: VerificationResult;
+}
+
+/** Payload returned by POST /api/reports. */
+export interface CreateReportResponse {
+  report: ItemReport;
+  trace: AgentTrace[];
+  matches: MatchCandidate[];
+}
+
+/** Payload returned by POST /api/matches/:id/verify. */
+export interface VerifyResponse {
+  candidate: MatchCandidate;
+  trace: AgentTrace[];
+  notification: string | null;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  gemini: "configured" | "demo";
+  model: string;
+  reports: number;
+  matches: number;
+}
