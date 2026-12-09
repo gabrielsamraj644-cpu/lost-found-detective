@@ -57,8 +57,17 @@ export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps
             )}
           </h3>
           <p className="match-sub">
-            {lost ? lost.title : "Lost report"} · {found ? found.title : "Found report"}
-            {found ? ` · ${found.location}` : ""}
+            <span className="match-pair">
+              <span className="kind-chip lost">Lost</span>
+              <span>{lost ? lost.title : "Lost report"}</span>
+            </span>
+            <span className="match-pair">
+              <span className="kind-chip found">Found</span>
+              <span>
+                {found ? found.title : "Found report"}
+                {found ? ` · ${found.location}` : ""}
+              </span>
+            </span>
           </p>
         </div>
       </div>

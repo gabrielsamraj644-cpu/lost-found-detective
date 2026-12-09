@@ -52,7 +52,7 @@ function dustFrom(node: HTMLElement): Mote[] {
       fromX: Math.cos(angle) * radius,
       fromY: Math.sin(angle) * radius * 0.7 - 24,
       size: glow ? 3.5 + Math.random() * 3 : 1.8 + Math.random() * 2.8,
-      delay: Math.random() * 200,
+      delay: Math.random() * 100,
       color: glow || index % 4 === 0 ? "var(--accent)" : "var(--ink)",
       glow,
     };
@@ -77,11 +77,11 @@ export function Reveal({
     // Don't puff for blocks that were skipped past off screen.
     if (rect.bottom < 0 || rect.top > window.innerHeight) return;
     const now = performance.now();
-    if (now - lastBurst < 140) return;
+    if (now - lastBurst < 100) return;
     lastBurst = now;
     setDust(dustFrom(node));
     window.clearTimeout(dustTimer.current);
-    dustTimer.current = window.setTimeout(() => setDust(null), 1450);
+    dustTimer.current = window.setTimeout(() => setDust(null), 1000);
   };
 
   // Decide before the first paint whether this block should start hidden.
@@ -176,7 +176,7 @@ export function Reveal({
   // stalled frame can never leave the block half-faded or half-offset.
   useEffect(() => {
     if (phase !== "shown") return;
-    const settle = window.setTimeout(() => setPhase("instant"), 1300);
+    const settle = window.setTimeout(() => setPhase("instant"), 900);
     return () => window.clearTimeout(settle);
   }, [phase]);
 
