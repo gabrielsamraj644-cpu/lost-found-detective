@@ -23,12 +23,14 @@ const { createApp, store } = await import("../../server/index.ts");
 const { seedDemo } = await import("../../server/demo.ts");
 
 const app = createApp();
-app.listen(Number(process.env.PORT ?? 3000));
 
-// Requests may arrive while this runs; it only adds the demo pair when the
-// store is empty, so a warm instance is never touched.
+// Seed before listening so the very first page load already sees the demo pair
+// instead of briefly rendering "0 matches". In demo mode the challenges are
+// generated locally, so this completes in milliseconds.
 try {
   await seedDemo(store);
 } catch (error) {
   console.error("[netlify] demo seed failed:", error);
 }
+
+app.listen(Number(process.env.PORT ?? 3000));
