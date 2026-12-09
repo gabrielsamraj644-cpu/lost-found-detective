@@ -174,7 +174,8 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
 - **No stack traces to clients:** a central error handler logs server-side and returns a
   generic message.
 - **Collection codes** use `crypto.randomInt` over an alphabet without O/0 and I/1, so a
-  code is unguessable and unambiguous when read aloud.
+  code is unguessable and unambiguous when read aloud. New codes are checked against every
+  code already issued, so the desk lookup always resolves to one match.
 - **Prompt-injection resistance:** the vision and grading prompts are fixed system
   instructions; user text is passed as data, and the grading prompt explicitly treats
   answers copied from the public report as evidence *against* ownership.
@@ -222,6 +223,19 @@ Then, from the repository root:
 ```bash
 gcloud builds submit --config cloudbuild.yaml
 ```
+
+If you would rather skip the YAML, the same image can be built straight from source:
+
+```bash
+gcloud run deploy lost-found-detective --source . --region asia-south1 \
+    --allow-unauthenticated --port 8080 --max-instances 1 \
+    --set-secrets=GEMINI_API_KEY=gemini-api-key:latest \
+    --set-env-vars=GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+`--max-instances 1` is deliberate: reports live in one in-memory store plus `/tmp`, so a
+single instance keeps uploads, matches and collection codes consistent. A larger deployment
+would swap the store for Firestore and uploads for Cloud Storage.
 
 The build compiles the SPA and the API, pushes `gcr.io/$PROJECT_ID/lost-found-detective`,
 and deploys to Cloud Run with `--allow-unauthenticated`, `PORT=8080`, 1 vCPU / 512 MiB, and
