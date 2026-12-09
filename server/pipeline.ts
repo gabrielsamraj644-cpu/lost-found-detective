@@ -176,12 +176,51 @@ export async function verifyMatch(
   store: Store,
   matchId: string,
   answers: string[],
-): Promise<{ candidate: MatchCandidate; trace: AgentTrace[]; notification: string | null } | null> {
+): Promise<{
+  candidate: MatchCandidate;
+  trace: AgentTrace[];
+  notification: string | null;
+  limited?: boolean;
+} | null> {
   const candidate = store.getMatch(matchId);
   if (!candidate) return null;
   const lost = store.getReport(candidate.lostId);
   const found = store.getReport(candidate.foundId);
   if (!lost || !found) return null;
+
+  // Once ownership is confirmed, later calls must not relitigate the outcome.
+  if (candidate.verification?.verdict === "confirmed") {
+    return {
+      candidate,
+      trace: [
+        {
+          agent: "verification",
+          status: "skipped",
+          ms: 0,
+          summary: "Ownership is already confirmed for this match; no further grading was run.",
+        },
+      ],
+      notification: candidate.handover,
+    };
+  }
+
+  const attempts = (candidate.attempts ?? 0) + 1;
+  if (attempts > 5) {
+    return {
+      candidate,
+      trace: [
+        {
+          agent: "verification",
+          status: "failed",
+          ms: 0,
+          summary: "Five ownership attempts are already used, so the match is locked for staff review.",
+        },
+      ],
+      notification: null,
+      limited: true,
+    };
+  }
+  store.updateMatch(matchId, { attempts });
 
   const trace: AgentTrace[] = [];
   const started = now();

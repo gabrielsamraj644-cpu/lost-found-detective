@@ -1,62 +1,254 @@
 /**
  * Scroll-in entrance for a block of content.
  *
- * Blocks are assembled out of dust: a cloud of motes converges on the section
- * while the section itself materialises into place. Content is visible by
- * default and is only hidden once React has committed, so a renderer with no
- * JavaScript still shows the page. If animation frames or the observer never
- * run, the block drops to an "instant" state and simply appears, and a settle
- * timer guarantees the final state even if a transition stalls halfway.
- * `prefers-reduced-motion` opts out of both the fade and the dust.
+ * A block materialises out of a brief stardust vortex: particles spiral in
+ * from around the section on a single shared canvas while the section itself
+ * sharpens from a soft blur into place, and glass panels catch a light sweep.
+ *
+ * Safety rules, in order of importance:
+ * - content renders visible by default and is only hidden after React mounts;
+ * - if animation frames never run, the block snaps to its final state;
+ * - a settle timer forces the final state even if a transition stalls;
+ * - `prefers-reduced-motion` skips the whole effect;
+ * - the canvas is one fixed element reused by every block, hidden when idle.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 
 /** Fraction of the viewport an element must reach before it assembles. */
 const TRIGGER = 0.92;
 
 type Phase = "waiting" | "shown" | "instant";
 
-interface Mote {
-  /** Where the mote lands, in viewport coordinates. */
+interface Bloom {
   x: number;
   y: number;
-  /** Where it starts, as an offset from the landing point. */
-  fromX: number;
-  fromY: number;
+  radius: number;
+  born: number;
+  duration: number;
+  color: string;
+}
+
+interface Particle {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
   size: number;
+  born: number;
+  duration: number;
   delay: number;
   color: string;
   glow: boolean;
+  swirl: number;
+  phase: number;
 }
 
-/** Only one cloud per scroll gesture — a fast scroll shouldn't spawn hundreds. */
-let lastBurst = 0;
+let canvas: HTMLCanvasElement | null = null;
+let context: CanvasRenderingContext2D | null = null;
+let particles: Particle[] = [];
+let blooms: Bloom[] = [];
+let raf = 0;
+let dpr = 1;
 
-/** Scatter motes around the block; they converge inward to form it. */
-function dustFrom(node: HTMLElement): Mote[] {
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+
+/** Canvas needs a real colour; CSS tokens are hex, so expand them here. */
+function withAlpha(color: string, alpha: number): string {
+  const hex = color.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    let value = hex[1] ?? "000";
+    if (value.length === 3) {
+      value = value
+        .split("")
+        .map((part) => part + part)
+        .join("");
+    }
+    const r = parseInt(value.slice(0, 2), 16);
+    const g = parseInt(value.slice(2, 4), 16);
+    const b = parseInt(value.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return color;
+}
+
+function resizeCanvas() {
+  if (!canvas || !context) return;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(window.innerWidth * dpr);
+  canvas.height = Math.floor(window.innerHeight * dpr);
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function ensureCanvas(): CanvasRenderingContext2D | null {
+  if (context && canvas) {
+    canvas.style.display = "block";
+    return context;
+  }
+  if (typeof document === "undefined") return null;
+  canvas = document.createElement("canvas");
+  canvas.className = "dust-canvas";
+  canvas.setAttribute("aria-hidden", "true");
+  document.body.appendChild(canvas);
+  context = canvas.getContext("2d");
+  if (!context) return null;
+  resizeCanvas();
+  window.addEventListener("resize", resizeCanvas, { passive: true });
+  return context;
+}
+
+function tick(now: number) {
+  raf = 0;
+  const ctx = context;
+  if (!ctx || !canvas) return;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+
+  // Fade the previous frame instead of clearing it: that is what turns dots
+  // into comet-like streaks.
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fillStyle = "rgba(0, 0, 0, 0.13)";
+  ctx.fillRect(0, 0, width, height);
+  ctx.globalCompositeOperation = "source-over";
+
+  const liveBlooms: Bloom[] = [];
+  for (const bloom of blooms) {
+    const progress = (now - bloom.born) / bloom.duration;
+    if (progress >= 1) continue;
+    liveBlooms.push(bloom);
+    if (progress < 0) continue;
+    const eased = easeOutCubic(progress);
+    const radius = bloom.radius * (0.3 + eased * 0.8);
+    const gradient = ctx.createRadialGradient(
+      bloom.x,
+      bloom.y,
+      0,
+      bloom.x,
+      bloom.y,
+      Math.max(1, radius),
+    );
+    gradient.addColorStop(0, withAlpha(bloom.color, 0.18 * Math.sin(Math.PI * progress)));
+    gradient.addColorStop(1, withAlpha(bloom.color, 0));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(bloom.x - radius, bloom.y - radius, radius * 2, radius * 2);
+  }
+  blooms = liveBlooms;
+
+  const alive: Particle[] = [];
+  for (const particle of particles) {
+    const progress = (now - particle.born - particle.delay) / particle.duration;
+    if (progress >= 1.25) continue;
+    alive.push(particle);
+    if (progress < 0) continue;
+
+    const t = Math.min(progress, 1);
+    const eased = easeOutCubic(t);
+    const arc = Math.sin(Math.PI * eased) * particle.swirl;
+    const x =
+      particle.x0 + (particle.x1 - particle.x0) * eased + Math.cos(particle.phase) * arc;
+    const y =
+      particle.y0 + (particle.y1 - particle.y0) * eased + Math.sin(particle.phase) * arc;
+
+    ctx.globalAlpha = Math.min(1, t * 5) * (1 - t ** 2.2);
+    ctx.fillStyle = particle.color;
+    ctx.shadowColor = particle.color;
+    ctx.shadowBlur = particle.glow ? 16 : 4;
+    ctx.beginPath();
+    ctx.arc(x, y, particle.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  particles = alive;
+
+  if (particles.length || blooms.length) {
+    raf = window.requestAnimationFrame(tick);
+  } else if (canvas) {
+    ctx.clearRect(0, 0, width, height);
+    canvas.style.display = "none";
+  }
+}
+
+function puffAt(node: HTMLElement) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const rect = node.getBoundingClientRect();
-  const width = Math.max(80, Math.min(rect.width, window.innerWidth - 24));
-  const left = Math.min(Math.max(rect.left, 12), window.innerWidth - width - 12);
-  const top = Math.max(rect.top, 0);
-  const height = Math.min(Math.max(rect.height * 0.9, 90), window.innerHeight * 0.62);
-  const count = window.innerWidth < 720 ? 36 : 64;
+  if (rect.bottom < 0 || rect.top > window.innerHeight) return;
 
-  return Array.from({ length: count }, (_, index) => {
-    const angle = Math.random() * Math.PI * 2;
-    const radius = 58 + Math.random() * 150;
-    const glow = index % 5 === 0;
-    return {
-      x: left + ((index + 0.5) / count) * width + (Math.random() - 0.5) * 26,
-      y: top + 14 + Math.random() * height,
-      fromX: Math.cos(angle) * radius,
-      fromY: Math.sin(angle) * radius * 0.7 - 24,
-      size: glow ? 3.5 + Math.random() * 3 : 1.8 + Math.random() * 2.8,
-      delay: Math.random() * 100,
-      color: glow || index % 4 === 0 ? "var(--accent)" : "var(--ink)",
-      glow,
-    };
+  const ctx = ensureCanvas();
+  if (!ctx) return;
+
+  const now = performance.now();
+  if (particles.length > 520) return;
+
+  const styles = getComputedStyle(document.documentElement);
+  const accent = styles.getPropertyValue("--accent").trim() || "#ad4a1c";
+  const ink = styles.getPropertyValue("--ink").trim() || "#16120d";
+
+  const left = Math.max(rect.left, 8);
+  const right = Math.min(rect.right, window.innerWidth - 8);
+  const top = Math.max(rect.top, 8);
+  const bottom = Math.min(rect.bottom, window.innerHeight - 8);
+  if (right <= left || bottom <= top) return;
+
+  const area = (right - left) * Math.max(60, bottom - top);
+  const room = Math.max(0, 560 - particles.length);
+  const count = Math.min(
+    room,
+    Math.round(Math.min(150, Math.max(70, area / 5200))),
+  );
+  if (count === 0) return;
+
+  const band = Math.min(170, (bottom - top) * 0.32);
+  const rail = Math.min(58, (right - left) * 0.14);
+
+  blooms.push({
+    x: left + (right - left) * (0.28 + Math.random() * 0.28),
+    y: top + Math.min(52, (bottom - top) * 0.18),
+    radius: Math.min(340, (right - left) * 0.55),
+    born: now,
+    duration: 560,
+    color: accent,
   });
+  if (blooms.length > 3) blooms.splice(0, blooms.length - 3);
+
+  for (let index = 0; index < count; index += 1) {
+    // Motes gather where the eye lands: the heading band and the side rails,
+    // so a wide panel reads as a sparkling outline rather than stray dots.
+    const edge = Math.random();
+    let targetX: number;
+    let targetY: number;
+    if (edge < 0.62) {
+      targetX = left + Math.random() * (right - left);
+      targetY = top + Math.random() * band;
+    } else if (edge < 0.82) {
+      targetX = left + Math.random() * rail;
+      targetY = top + Math.random() * (bottom - top);
+    } else {
+      targetX = right - Math.random() * rail;
+      targetY = top + Math.random() * (bottom - top);
+    }
+
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 80 + Math.random() * 180;
+    const glow = index % 7 === 0;
+
+    particles.push({
+      x0: targetX + Math.cos(angle) * radius,
+      y0: targetY + Math.sin(angle) * radius * 0.7,
+      x1: targetX,
+      y1: targetY,
+      size: glow ? 2.2 + Math.random() * 1.2 : 0.9 + Math.random() * 0.9,
+      born: now,
+      duration: 780 + Math.random() * 320,
+      delay: Math.random() * 160,
+      color: glow || index % 3 === 0 ? accent : ink,
+      glow,
+      swirl: (Math.random() - 0.5) * 74,
+      phase: angle + Math.PI / 2,
+    });
+  }
+
+  if (!raf) raf = window.requestAnimationFrame(tick);
 }
 
 export function Reveal({
@@ -68,21 +260,6 @@ export function Reveal({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<Phase>("shown");
-  const [dust, setDust] = useState<Mote[] | null>(null);
-  const dustTimer = useRef(0);
-
-  const puff = (node: HTMLElement) => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const rect = node.getBoundingClientRect();
-    // Don't puff for blocks that were skipped past off screen.
-    if (rect.bottom < 0 || rect.top > window.innerHeight) return;
-    const now = performance.now();
-    if (now - lastBurst < 100) return;
-    lastBurst = now;
-    setDust(dustFrom(node));
-    window.clearTimeout(dustTimer.current);
-    dustTimer.current = window.setTimeout(() => setDust(null), 1000);
-  };
 
   // Decide before the first paint whether this block should start hidden.
   useLayoutEffect(() => {
@@ -101,7 +278,7 @@ export function Reveal({
       framesRun = true;
       if (onScreen) {
         setPhase("shown");
-        puff(node);
+        puffAt(node);
       }
     });
     const probe = window.setTimeout(() => {
@@ -113,13 +290,6 @@ export function Reveal({
       window.clearTimeout(probe);
     };
   }, []);
-
-  useEffect(
-    () => () => {
-      window.clearTimeout(dustTimer.current);
-    },
-    [],
-  );
 
   useEffect(() => {
     if (phase !== "waiting") return;
@@ -141,7 +311,7 @@ export function Reveal({
       if (done) return;
       done = true;
       setPhase("shown");
-      puff(node);
+      puffAt(node);
       cleanup();
     };
 
@@ -176,42 +346,15 @@ export function Reveal({
   // stalled frame can never leave the block half-faded or half-offset.
   useEffect(() => {
     if (phase !== "shown") return;
-    const settle = window.setTimeout(() => setPhase("instant"), 900);
+    const settle = window.setTimeout(() => setPhase("instant"), 1150);
     return () => window.clearTimeout(settle);
   }, [phase]);
 
   const classes = ["reveal", className].filter(Boolean).join(" ");
 
   return (
-    <>
-      <div ref={ref} className={classes} data-reveal={phase}>
-        {children}
-      </div>
-      {dust &&
-        createPortal(
-          <div className="dust-layer" aria-hidden="true">
-            {dust.map((mote, index) => (
-              <span
-                key={index}
-                className="dust-mote"
-                style={
-                  {
-                    left: mote.x,
-                    top: mote.y,
-                    width: mote.size,
-                    height: mote.size,
-                    background: mote.color,
-                    animationDelay: `${mote.delay}ms`,
-                    boxShadow: mote.glow ? "0 0 10px 1px var(--accent)" : undefined,
-                    "--from-x": `${mote.fromX}px`,
-                    "--from-y": `${mote.fromY}px`,
-                  } as React.CSSProperties
-                }
-              />
-            ))}
-          </div>,
-          document.body,
-        )}
-    </>
+    <div ref={ref} className={classes} data-reveal={phase}>
+      {children}
+    </div>
   );
 }

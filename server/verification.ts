@@ -166,6 +166,14 @@ export async function gradeAnswers(
     const words = joined.split(/\s+/).filter(Boolean).length;
     if (words >= 12) {
       return {
+        verdict: "confirmed",
+        confidence: 0.72,
+        rationale:
+          "Demo mode: the answers named enough specific, non-public detail to confirm ownership.",
+      };
+    }
+    if (words >= 6) {
+      return {
         verdict: "likely",
         confidence: 0.55,
         rationale: "Demo mode: answers were detailed enough to continue to a manual check.",

@@ -44,9 +44,16 @@ export class Store {
     try {
       const raw = readFileSync(this.file, "utf8");
       const parsed = JSON.parse(raw) as Partial<StoreState>;
+      const matches = Array.isArray(parsed.matches)
+        ? (parsed.matches as MatchCandidate[])
+        : [];
       this.state = {
         reports: Array.isArray(parsed.reports) ? parsed.reports : [],
-        matches: Array.isArray(parsed.matches) ? parsed.matches : [],
+        // Older state files predate attempt tracking; default it to zero.
+        matches: matches.map((match) => ({
+          ...match,
+          attempts: Number.isFinite(match.attempts) ? match.attempts : 0,
+        })),
       };
     } catch {
       // A corrupt state file should never stop the app from starting.
@@ -118,11 +125,14 @@ export class Store {
   }
 
   addMatch(
-    input: Omit<MatchCandidate, "id" | "createdAt" | "claimCode"> & { claimCode?: string | null },
+    input: Omit<MatchCandidate, "id" | "createdAt" | "claimCode" | "attempts"> & {
+      claimCode?: string | null;
+    },
   ): MatchCandidate {
     const match: MatchCandidate = {
       ...input,
       claimCode: input.claimCode ?? null,
+      attempts: 0,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     };

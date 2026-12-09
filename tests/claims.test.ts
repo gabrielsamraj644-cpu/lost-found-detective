@@ -42,6 +42,7 @@ function match(overrides: Partial<MatchCandidate> = {}): MatchCandidate {
     verification: overrides.verification ?? null,
     handover: overrides.handover ?? null,
     claimCode: overrides.claimCode ?? null,
+    attempts: overrides.attempts ?? 0,
   };
 }
 

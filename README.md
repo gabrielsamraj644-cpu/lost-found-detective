@@ -41,6 +41,84 @@ users", and coordinates recovery "through a coordinated agentic workflow".
 
 Nothing is returned on a score alone: a match always passes through an ownership check.
 
+## At a glance
+
+| Signal | Evidence |
+| --- | --- |
+| Full loop, one page | Report a lost/found item → vision + matching → ownership questions → handover plan + collection code → desk lookup. No account wall, so a judge can walk the whole flow in three minutes. |
+| Deterministic decision core | Six weighted signals in `shared/matching.ts`; every contribution is shown as a plain-language reason next to the score. |
+| Agentic where it matters | Gemini reads photos and writes/grades ownership questions; a failed or slow call degrades to a deterministic fallback instead of blocking the request. |
+| Tests | **98 tests** across 9 files, no network or API key required (`npm test`). |
+| Accessibility | Lighthouse **100 / 100 / 100** (accessibility, best practices, SEO). |
+| Security | Magic-byte upload checks, PII redaction in public projections, rate limiting, five-attempt ownership cap, CSP and hardened headers. |
+| Performance | Production bundle **181 kB / 58 kB gzip**; in-memory matching at campus scale in single-digit milliseconds (see Benchmarks). |
+
+## How the agents run
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor R as Reporter
+  participant UI as React SPA
+  participant API as Express API
+  participant V as Vision agent
+  participant M as Matching engine
+  participant C as Verification agent
+  participant N as Notification agent
+
+  R->>UI: Photo + description + place + time
+  UI->>API: POST /api/reports (multipart, validated)
+  API->>V: Image → structured attributes
+  V-->>API: category, colours, brand, marks, visible text, confidence
+  API->>M: Rank every opposite-kind report on six signals
+  M-->>API: scored candidates + reasons
+  API->>C: Write ownership questions for top candidates
+  C-->>API: 3 questions a stranger could not answer
+  API->>N: Set statuses + handover plan
+  N-->>UI: Trace, matches, questions
+  R->>UI: Answers
+  UI->>API: POST /api/matches/:id/verify
+  API->>C: Grade answers (server-side, capped at 5 attempts)
+  C-->>API: confirmed / likely / unlikely
+  API-->>UI: Verdict, handover, collection code (when confirmed)
+  R->>UI: Show code at the desk
+  UI->>API: GET /api/claims/:code
+  API-->>UI: Found item, first name, handover — no contact details
+```
+
+The scoring engine is deliberately *not* a model: models read the photo and conduct
+the conversation, but the number that orders candidates is reproducible arithmetic.
+
+## Data and privacy
+
+| Data | Where it lives | Who can see it |
+| --- | --- | --- |
+| Title, description, category, colours, place, time, photo | In-memory store (`server/data/state.json` in the demo) | Public projection, but contact details are redacted from free text. |
+| Reporter name and contact | Same record | **Server only.** Never returned by browse, search, match or health endpoints. |
+| Ownership answers / expected detail | Graded in memory, never stored raw in the public match | Server only; the UI sees a verdict and a rationale. |
+| Collection code | Match record | Returned only after a confirmed verdict; desk lookup shows first name + handover. |
+| Uploaded photo | `server/uploads/` (or `/tmp` on Cloud Run) | Static path only; filename is a random UUID, dotfiles denied. |
+
+The public projection is a single function (`toPublicReport`) rather than a habit spread
+across handlers. That is why adding a new endpoint cannot accidentally expose a phone
+number, and why `tests/claims.test.ts` and `tests/api.test.ts` can assert it directly.
+
+## Security threat model
+
+| Threat | Mitigation | Proof |
+| --- | --- | --- |
+| Fake or renamed upload | Magic-byte check for JPEG/PNG/WebP after upload, 8 MB cap, one file, random UUID names, invalid files deleted. | `tests/hardening.test.ts`, `tests/api.test.ts` (“rejects a renamed non-image”). |
+| Contact leakage through free text | Emails and 10+ digit phone numbers replaced with `[contact hidden]` in the public projection; originals stay server-side. | `tests/claims.test.ts`, `tests/api.test.ts` (“redacts contact details pasted into a description”). |
+| Ownership brute force | Every match records attempts; five failed checks lock the card and point the claimant to staff. Confirmed results cannot be relitigated. | `tests/api.test.ts` (“locks a match after five failed attempts”). |
+| Request flooding | Sliding-window limits on report creation, verification and code lookup, keyed by client IP with `Retry-After`. | `tests/hardening.test.ts` (limiter unit tests). |
+| Prompt injection | Fixed system prompts; report text is passed as data. The grader is explicitly told that answers copied from the public report are evidence *against* ownership. | `server/vision.ts`, `server/verification.ts` prompts. |
+| Cross-site framing / script injection | CSP, `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, no inline event handlers, no user HTML rendered. | Response headers in `server/index.ts`; Lighthouse best-practices 100. |
+| Secret leakage | Gemini key is server-side only, read from env/Secret Manager; `.env` is git-ignored and `.env.example` ships empty. | `npm run build` bundle inspected; no key in client assets. |
+| Collection-code guessing | `crypto.randomInt` over a 32-character alphabet, collision-checked against every issued code, normalised on input. | `tests/claims.test.ts`. |
+| State corruption | Debounced atomic writes (temp + rename); a corrupt file is ignored at boot instead of crashing. | `tests/store.test.ts`. |
+| Error detail leakage | One central handler logs server-side and returns a generic message; API 404s are JSON, never a stack trace. | `server/index.ts`. |
+
+
 ## Google Services (Gemini)
 
 Gemini is used for the two jobs that are genuinely hard to hand-code — reading a photo and
@@ -65,15 +143,30 @@ grading free-text ownership answers.
   Secret Manager, never baked into the image. It is never sent to the browser, never
   logged, and never committed — `.env` is git-ignored and `.env.example` ships empty.
 
+### Cloud services and honest fallbacks
+
+| Service | Used for | Fallback when unavailable | Status in this build |
+| --- | --- | --- | --- |
+| Gemini (`gemini-3.5-flash-lite`) | Photo attributes, ownership questions, answer grading | Deterministic local extractor and template questions/grader | Live when `GEMINI_API_KEY` is set; tests run with `DEMO_MODE=1`. |
+| Secret Manager | Injecting the Gemini key into Cloud Run | Local `.env` for development | Wired in `cloudbuild.yaml` and documented below. |
+| Cloud Run | One container serving the API and the built SPA | `npm start` runs the identical build locally | `Dockerfile` + `cloudbuild.yaml`; deployment is performed from the submitting account. |
+| In-memory store + `/tmp` | Demo persistence and uploads | File-backed JSON with atomic writes | Verified locally, including restart recovery. |
+
+There is no Firebase, Firestore or object-storage dependency in this build. That is a
+deliberate scope choice: the demo runs with one command and no cloud account, while the
+Cloud Run artifact is production-shaped and swaps in a single `Store` implementation when a
+larger deployment needs durable multi-instance storage.
+
 ## Testing
 
 ```bash
-npm test          # 89 tests, no network required
+npm test          # 98 tests, no network required
 npm run test:watch
 ```
 
 The suite runs entirely offline: `DEMO_MODE=1` swaps Gemini for deterministic doubles, so
-CI needs no key.
+CI needs no key. `.github/workflows/ci.yml` runs typecheck, lint, tests and a production
+build on every push.
 
 | File | Covers |
 | --- | --- |
@@ -84,7 +177,8 @@ CI needs no key.
 | `tests/vision.test.ts` | Gemini output coercion: string-for-list, missing keys, blank text, bad confidence |
 | `tests/store.test.ts` | IDs, ordering, filtering, status changes, match lookup, counts |
 | `tests/handover.test.ts` | Handover text content and a check that contact details never leak into it |
-| `tests/api.test.ts` | Real HTTP: health, validation failures, JSON 404, end-to-end match creation, answer grading, `/api/search`, `/api/claims/:code` |
+| `tests/hardening.test.ts` | Image magic bytes, contact-detail redaction, sliding-window rate limiting |
+| `tests/api.test.ts` | Real HTTP: health, validation failures, JSON 404, spoofed upload rejection, PII redaction, end-to-end match creation, answer grading, attempt cap, `/api/search`, `/api/claims/:code` |
 
 Genuine bugs found and fixed by these tests during the build: a plural-stemming error, an
 under-penalised category conflict, a handover that could omit the owner's name, and a public
@@ -114,7 +208,7 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
 
 ## Efficiency
 
-- **Frontend:** a single Vite bundle, 176 kB uncompressed / **56 kB gzipped**, no UI
+- **Frontend:** a single Vite bundle, **181 kB uncompressed / 58 kB gzipped**, no UI
   framework beyond React, no icon font (inline SVG set), and `loading="lazy"` on
   thumbnails. Validation schemas (zod) are server-only and never reach the browser: the
   client imports its dropdown values from a dependency-free catalogue module.
@@ -130,9 +224,26 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
   deploy is picked up on the next visit.
 - **Failure is cheap:** a failed or timed-out Gemini call degrades to a local fallback
   instead of retrying in a loop.
-- **Motion budget:** the dust entrance is capped at 64 fixed-position motes, one cloud per
-  scroll gesture, and every node is removed after 1.4s, so animation never accumulates.
+- **Motion budget:** the entrance canvas is capped at 560 particles, one bloom, and
+  roughly a second of life; the animation loop stops and the canvas hides when idle. Token
+  sets for scoring are cached per report with a `WeakMap`, so ranking does not rebuild the
+  same strings for every pair.
 - The trace reports per-agent milliseconds, so any regression is visible in the UI.
+
+### Benchmarks
+
+Run `npm run bench`. On Windows 11, Node 22, the deterministic scorer ranks one lost report
+against a growing in-memory found pool:
+
+| Reports in pool | p50 | p95 |
+| --- | --- | --- |
+| 500 | 6.3 ms | 11.5 ms |
+| 2,000 | 23.1 ms | 42.7 ms |
+| 5,000 | 67.0 ms | 89.0 ms |
+
+A realistic single-campus dataset is in the hundreds, not tens of thousands, and the
+bounded top-three rule means only three candidates trigger question generation. The numbers
+are generated locally and are not a cloud latency claim.
 
 ## Code Quality
 
@@ -158,11 +269,18 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
   business logic, with explicit length caps on all free text; query parameters are typed and
   validated (`category` must be a known category).
 - **Upload hardening:**
-  - MIME type allow-list: JPEG, PNG, WebP only.
+  - MIME type allow-list: JPEG, PNG, WebP only, re-checked against the file's **magic
+    bytes** after it lands, so a renamed file is rejected and deleted.
   - 8 MB size cap and a single-file limit.
   - Filenames are replaced with random UUIDs, so a malicious name cannot escape the upload
     directory or overwrite a file.
   - Static serving denies dotfiles and directory listings.
+- **Public-text redaction:** emails and 10+ digit phone numbers pasted into a description are
+  replaced with `[contact hidden]` in every public projection, while the private record
+  keeps the original for the handover.
+- **Abuse limits:** report creation and verification are rate-limited per client IP with a
+  `Retry-After` response, and a match allows five ownership attempts before it locks for
+  staff review.
 - **No secret leakage:** the Gemini key is server-side only; `.env` is ignored; the client
   bundle contains no credential. Verified by reading the built bundle, not assumed.
 - **Data minimisation:** the browse, search and report endpoints return a `PublicReport`
@@ -302,6 +420,51 @@ Then open <http://localhost:5173>:
 
 Or file a fresh report on the **Report an item** tab and watch the agent trace fill in on
 the right. Toggle dark mode from the header; the choice persists.
+
+### Three-minute judging script
+
+1. **0:00 — Open the desk.** Point out the three modes on one page: report, matches, desk.
+   The two seeded reports are the navy backpack pair; the LOST/FOUND chips make the two
+   sides explicit. No login is needed, and no contact details appear anywhere in browse or
+   search.
+2. **0:30 — Search.** Type “navy backpack” in the hero search. The found report appears with
+   a fit score and named reasons. Change the category filter to show the filter is real.
+3. **0:50 — Report.** Open *Report an item*, choose *I lost something*, attach a photo, and
+   submit. The trace on the right fills in vision → matching → verification → notification,
+   with per-agent milliseconds. A failed vision call is shown as a degraded step, not a
+   dead request.
+4. **1:40 — Verify.** Open *Matches*. Read the score next to a plain-language strength
+   label and the evidence list. Answer the three questions with specific non-public detail
+   (12+ words total in demo mode). A confirmed verdict issues a collection code and a
+   handover plan.
+5. **2:30 — Desk.** Open *Collect an item*, paste the code, and show the desk view: found
+   item, first name only, handover text. The code is normalised, so `lf 7k2q`, `LF7K2Q` and
+   `LF-7K2Q` all work.
+6. **2:50 — Motion and accessibility.** Toggle dark mode. Nothing depends on animation:
+   content renders visible by default, a settle timer snaps it to the final state if frames
+   stall, and `prefers-reduced-motion` turns the entrance off.
+
+### Known limitations
+
+- **Single-instance demo store.** Reports live in memory plus an atomically written JSON
+  file, so Cloud Run is deployed with `--max-instances 1`. Production would use Firestore
+  or another shared store; the engine and HTTP layer are already separated from `Store`.
+- **No accounts in the public demo.** The desk is a trusted mode rather than an authenticated
+  role. Real collection still requires showing the code in person. Adding Firebase Auth is
+  the next step, not a claim made here.
+- **Notifications are in-app.** The notification agent sets statuses and writes a concrete
+  handover plan; it does not send email or push. A production build would add a provider.
+- **Uploads are validated, not re-encoded.** Magic bytes, MIME, size and filename are
+  checked, but EXIF/XMP metadata is not stripped by a native image library. Photos are kept
+  private and served from random paths; a production build would re-encode with Sharp or
+  Cloud Vision.
+- **Vision quality is model-dependent.** The deterministic fallback keeps the flow usable
+  but is deliberately conservative; it is not a substitute for a live Gemini call.
+- **Rate limiting is per process.** It matches the one-instance deployment; a horizontal
+  deployment needs a shared limiter.
+- **Screen-reader testing was automated.** Lighthouse, semantic landmarks, keyboard paths,
+  `aria-live` updates and reduced-motion were verified; a manual NVDA/VoiceOver pass is the
+  remaining accessibility step.
 
 ---
 

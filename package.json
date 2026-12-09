@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node build/server/index.js",
     "seed": "node scripts/seed.mjs",
+    "bench": "tsx scripts/benchmark.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",

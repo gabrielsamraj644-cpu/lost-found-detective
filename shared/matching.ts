@@ -55,12 +55,41 @@ function descriptiveText(report: ItemReport): string {
   return parts.filter(Boolean).join(" ");
 }
 
-function reportColors(report: ItemReport): string[] {
-  return [...report.colors, ...(report.vision?.colors ?? [])];
+/**
+ * Scoring builds the same token sets for a report many times: once as the
+ * subject and again for every candidate in the pool. Reports are immutable
+ * apart from status, so a WeakMap cache keeps ranking linear without stale
+ * results or unbounded memory.
+ */
+const descriptionSets = new WeakMap<ItemReport, Set<string>>();
+const colorSets = new WeakMap<ItemReport, Set<string>>();
+const markSets = new WeakMap<ItemReport, Set<string>>();
+
+function descriptionSet(report: ItemReport): Set<string> {
+  let set = descriptionSets.get(report);
+  if (!set) {
+    set = canonicalSet([descriptiveText(report)]);
+    descriptionSets.set(report, set);
+  }
+  return set;
 }
 
-function reportMarks(report: ItemReport): string[] {
-  return [...report.distinctiveMarks, ...(report.vision?.distinctiveMarks ?? [])];
+function colorSet(report: ItemReport): Set<string> {
+  let set = colorSets.get(report);
+  if (!set) {
+    set = colorFamilies([...report.colors, ...(report.vision?.colors ?? [])]);
+    colorSets.set(report, set);
+  }
+  return set;
+}
+
+function markSet(report: ItemReport): Set<string> {
+  let set = markSets.get(report);
+  if (!set) {
+    set = canonicalSet([...report.distinctiveMarks, ...(report.vision?.distinctiveMarks ?? [])]);
+    markSets.set(report, set);
+  }
+  return set;
 }
 
 function categoryScore(a: ItemReport, b: ItemReport): number {
@@ -133,8 +162,8 @@ export function scorePair(lost: ItemReport, found: ItemReport): ScoreBreakdown {
   }
 
   // --- description text ---------------------------------------------------
-  const lostSet = canonicalSet([descriptiveText(lostReport)]);
-  const foundSet = canonicalSet([descriptiveText(foundReport)]);
+  const lostSet = descriptionSet(lostReport);
+  const foundSet = descriptionSet(foundReport);
   const description = Math.max(
     jaccard(lostSet, foundSet),
     dice(lostSet, foundSet) * 0.8,
@@ -152,8 +181,8 @@ export function scorePair(lost: ItemReport, found: ItemReport): ScoreBreakdown {
   }
 
   // --- colour -------------------------------------------------------------
-  const lostColors = colorFamilies(reportColors(lostReport));
-  const foundColors = colorFamilies(reportColors(foundReport));
+  const lostColors = colorSet(lostReport);
+  const foundColors = colorSet(foundReport);
   let color = 0;
   if (lostColors.size && foundColors.size) {
     color = jaccard(lostColors, foundColors);
@@ -172,8 +201,8 @@ export function scorePair(lost: ItemReport, found: ItemReport): ScoreBreakdown {
   }
 
   // --- distinctive marks --------------------------------------------------
-  const lostMarks = canonicalSet(reportMarks(lostReport));
-  const foundMarks = canonicalSet(reportMarks(foundReport));
+  const lostMarks = markSet(lostReport);
+  const foundMarks = markSet(foundReport);
   let marks = 0;
   if (lostMarks.size && foundMarks.size) {
     marks = dice(lostMarks, foundMarks);
@@ -302,7 +331,7 @@ export function scoreQuery(query: string, report: ItemReport, filters: SearchFil
   let text = 0;
   if (trimmed) {
     const querySet = canonicalSet([trimmed]);
-    const reportSet = canonicalSet([descriptiveText(report)]);
+    const reportSet = descriptionSet(report);
     text = Math.max(jaccard(querySet, reportSet), dice(querySet, reportSet) * 0.85);
     // A direct substring hit on a distinctive word is worth more than overlap.
     const lowered = descriptiveText(report).toLowerCase();

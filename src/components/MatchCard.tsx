@@ -27,6 +27,8 @@ export interface MatchCardProps {
 export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps) {
   const [answers, setAnswers] = useState<string[]>(() => match.challenges.map(() => ""));
   const verdict = match.verification?.verdict ?? null;
+  const attempts = match.attempts ?? 0;
+  const locked = attempts >= 5 && verdict !== "confirmed" && verdict !== "likely";
   const unlikely = verdict === "unlikely";
   // An "unlikely" verdict is not a dead end: the reporter can add detail and retry.
   const showForm = verdict === null || unlikely;
@@ -86,10 +88,17 @@ export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps
       {showForm && (
         <form className="questions" onSubmit={submit}>
           <p className="q-intro">
-            {unlikely
-              ? "Those answers were not specific enough. Add a detail a stranger could not guess, then try again."
-              : "Ownership check. Answer what you can — the verification agent grades these."}
+            {locked
+              ? "Five ownership attempts are used. Ask the lost-and-found desk to review this match in person."
+              : unlikely
+                ? "Those answers were not specific enough. Add a detail a stranger could not guess, then try again."
+                : "Ownership check. Answer what you can — the verification agent grades these."}
           </p>
+          {attempts > 0 && !locked && (
+            <p className="q-note">
+              Attempts used: {attempts} of 5
+            </p>
+          )}
 
           {match.challenges.map((challenge, index) => (
             <div className="q-field" key={challenge.id}>
@@ -109,7 +118,7 @@ export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps
           ))}
 
           <div>
-            <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={busy || locked}>
               {busy ? "Checking…" : unlikely ? "Try again" : "Submit answers"}
             </button>
           </div>

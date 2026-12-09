@@ -21,6 +21,7 @@
   --accent: #ad4a1c;
   --accent-deep: #8f3b12;
   --accent-wash: #f2ded1;
+  --reveal-glow: rgba(173, 74, 28, 0.16);
 
   --sea: #54749e;
   --ok: #2c6b4c;
@@ -68,6 +69,7 @@
   --accent: #ec8355;
   --accent-deep: #f79b72;
   --accent-wash: rgba(236, 131, 85, 0.16);
+  --reveal-glow: rgba(236, 131, 85, 0.18);
 
   --sea: #9db4d4;
   --ok: #7fd0a5;
@@ -1250,6 +1252,13 @@ select.control {
   line-height: 1.55;
 }
 
+.q-note {
+  margin-top: -6px;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
 .q-field {
   display: grid;
   gap: 6px;
@@ -1721,21 +1730,51 @@ select.control {
 
 /* ==========================================================================
    Motion
-   Sections are assembled from dust: motes converge on the block while it
-   fades and rises into place. Waiting blocks snap hidden before the first
-   paint; a settle timer guarantees the final state even if frames stall.
-   `prefers-reduced-motion` removes both the fade and the dust.
+   Blocks condense out of a stardust vortex on a shared canvas: motes spiral
+   inward while the section sharpens from a soft blur, then glass panels catch
+   a light sweep. Waiting blocks snap hidden before the first paint; a settle
+   timer guarantees the final state even if frames stall.
    ========================================================================== */
 
 .reveal {
+  position: relative;
   transition:
-    opacity 400ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 640ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 480ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 720ms cubic-bezier(0.2, 1.12, 0.3, 1),
+    filter 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* A warm bloom sits over the block for the first beat of the entrance, so the
+   section reads as lit from within even when the canvas is between frames. */
+.reveal[data-reveal="shown"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(78% 58% at 50% 0%, var(--reveal-glow), transparent 72%);
+  animation: assemble-glow 820ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes assemble-glow {
+  0% {
+    opacity: 0;
+  }
+
+  30% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
 }
 
 .reveal[data-reveal="waiting"] {
   opacity: 0;
-  transform: translate3d(0, 16px, 0) scale(0.99);
+  transform: translate3d(0, 26px, 0) scale(0.962);
+  filter: blur(10px);
   transition: none;
 }
 
@@ -1743,6 +1782,7 @@ select.control {
 .reveal[data-reveal="instant"] {
   opacity: 1;
   transform: none;
+  filter: none;
   transition: none;
 }
 
@@ -1755,40 +1795,54 @@ select.control {
   transition-delay: 110ms;
 }
 
-/* --- dust --------------------------------------------------------------- */
+/* --- stardust ----------------------------------------------------------- */
 
-.dust-layer {
+.dust-canvas {
   position: fixed;
   inset: 0;
   z-index: 40;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
-  overflow: hidden;
+  display: none;
 }
 
-.dust-mote {
-  position: fixed;
-  border-radius: 50%;
+/* --- glass sheen -------------------------------------------------------- */
+
+.panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
   opacity: 0;
-  animation: dust-assemble 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transform: translateX(-140%);
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.5) 48%,
+    rgba(255, 255, 255, 0.2) 55%,
+    transparent 68%
+  );
 }
 
-@keyframes dust-assemble {
+.reveal[data-reveal="shown"] > .panel::after {
+  animation: glass-sheen 950ms cubic-bezier(0.16, 1, 0.3, 1) 80ms;
+}
+
+@keyframes glass-sheen {
   0% {
     opacity: 0;
-    transform: translate3d(var(--from-x), var(--from-y), 0) scale(0.2);
+    transform: translateX(-140%);
   }
 
-  30% {
-    opacity: 0.72;
-  }
-
-  72% {
-    opacity: 0.5;
+  28% {
+    opacity: 0.75;
   }
 
   100% {
     opacity: 0;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translateX(140%);
   }
 }
 
@@ -1798,11 +1852,20 @@ select.control {
   .reveal[data-reveal="instant"] {
     opacity: 1;
     transform: none;
+    filter: none;
     transition: none;
   }
 
-  .dust-layer {
+  .panel::after {
     display: none;
+  }
+
+  .reveal[data-reveal="shown"]::before {
+    display: none;
+  }
+
+  .dust-canvas {
+    display: none !important;
   }
 }
 
@@ -1810,24 +1873,11 @@ select.control {
   .reveal[data-reveal="waiting"] {
     opacity: 1;
     transform: none;
+    filter: none;
   }
 
-  .dust-layer {
+  .panel::after {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
   }
 }
 

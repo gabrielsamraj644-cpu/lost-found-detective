@@ -7,7 +7,7 @@
 import "dotenv/config";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { resolve, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -25,6 +25,7 @@ import { Store } from "./store.ts";
 import { ingestReport, verifyMatch } from "./pipeline.ts";
 import { visionConfigured, visionModel } from "./vision.ts";
 import { findByClaimCode, firstName, toPublicReport } from "./claims.ts";
+import { createRateLimiter, sniffImageMime } from "./hardening.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const UPLOAD_DIR = resolve(process.env.UPLOAD_DIR ?? "server/uploads");
@@ -34,6 +35,19 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const ALLOWED = new Set(["image/jpeg", "image/png", "image/webp"]);
 const CATEGORY_SET = new Set<string>(CATEGORIES);
 const VERSION = "1.1.0";
+const LIMITERS_OFF = process.env.NODE_ENV === "test" || process.env.DISABLE_RATE_LIMIT === "1";
+
+function limiter(windowMs: number, max: number) {
+  const instance = createRateLimiter({ windowMs, max });
+  return LIMITERS_OFF
+    ? (_req: Request, _res: Response, next: NextFunction) => next()
+    : instance.middleware;
+}
+
+/** Write endpoints are budgeted so one client cannot exhaust the store. */
+const reportLimiter = limiter(10 * 60 * 1000, 30);
+const verifyLimiter = limiter(10 * 60 * 1000, 30);
+const claimLimiter = limiter(60 * 1000, 60);
 
 mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -151,26 +165,30 @@ export function createApp() {
   });
 
   /** Redeem a collection code at the desk. */
-  app.get("/api/claims/:code", (req: Request, res: Response<ClaimResponse | { error: string }>) => {
-    const match = findByClaimCode(store.listMatches(), String(req.params.code));
-    if (!match) {
-      res.status(404).json({ error: "That code is not recognised." });
-      return;
-    }
-    const lost = store.getReport(match.lostId);
-    const found = store.getReport(match.foundId);
-    if (!lost || !found) {
-      res.status(404).json({ error: "The reports behind that code are gone." });
-      return;
-    }
-    res.json({
-      claimCode: match.claimCode ?? "",
-      foundItem: toPublicReport(found),
-      collectorName: firstName(lost.reporterName),
-      handover: match.handover ?? "",
-      collectedAt: match.createdAt,
-    });
-  });
+  app.get(
+    "/api/claims/:code",
+    claimLimiter,
+    (req: Request, res: Response<ClaimResponse | { error: string }>) => {
+      const match = findByClaimCode(store.listMatches(), String(req.params.code));
+      if (!match) {
+        res.status(404).json({ error: "That code is not recognised." });
+        return;
+      }
+      const lost = store.getReport(match.lostId);
+      const found = store.getReport(match.foundId);
+      if (!lost || !found) {
+        res.status(404).json({ error: "The reports behind that code are gone." });
+        return;
+      }
+      res.json({
+        claimCode: match.claimCode ?? "",
+        foundItem: toPublicReport(found),
+        collectorName: firstName(lost.reporterName),
+        handover: match.handover ?? "",
+        collectedAt: match.createdAt,
+      });
+    },
+  );
 
   app.get("/api/matches", (_req: Request, res: Response) => {
     // Match cards include challenge questions but never the other party's contact.
@@ -179,6 +197,7 @@ export function createApp() {
 
   app.post(
     "/api/reports",
+    reportLimiter,
     (req: Request, res: Response, next: NextFunction) => {
       upload.single("photo")(req, res, (error) => {
         if (error) {
@@ -197,6 +216,7 @@ export function createApp() {
 
       const parsed = createReportSchema.safeParse(raw);
       if (!parsed.success) {
+        if (req.file) unlinkSync(req.file.path);
         res.status(400).json({
           error: parsed.error.issues.map((i) => i.message).join(" "),
         });
@@ -205,9 +225,17 @@ export function createApp() {
 
       const data = parsed.data;
       const file = req.file;
-      const photo = file
-        ? { bytes: readUpload(file.path), mimeType: file.mimetype }
-        : null;
+      let photoMime = file?.mimetype ?? null;
+      if (file) {
+        const sniffed = sniffImageMime(readFileSync(file.path).subarray(0, 12));
+        if (!sniffed) {
+          unlinkSync(file.path);
+          res.status(400).json({ error: "That file is not a valid JPG, PNG or WebP image." });
+          return;
+        }
+        photoMime = sniffed;
+      }
+      const photo = file && photoMime ? { bytes: readUpload(file.path), mimeType: photoMime } : null;
 
       const result = await ingestReport(store, {
         report: {
@@ -237,6 +265,7 @@ export function createApp() {
 
   app.post(
     "/api/matches/:id/verify",
+    verifyLimiter,
     async (req: Request, res: Response<VerifyResponse | { error: string }>) => {
       const parsed = answerSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
@@ -246,6 +275,12 @@ export function createApp() {
       const result = await verifyMatch(store, String(req.params.id), parsed.data.answers);
       if (!result) {
         res.status(404).json({ error: "Match not found." });
+        return;
+      }
+      if (result.limited) {
+        res
+          .status(429)
+          .json({ error: "Five ownership attempts are used. Ask the lost-and-found desk to review this match." });
         return;
       }
       res.json(result);

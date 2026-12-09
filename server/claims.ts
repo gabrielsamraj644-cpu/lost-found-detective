@@ -8,6 +8,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { ItemReport, PublicReport, MatchCandidate } from "../shared/types.ts";
+import { redactContactDetails } from "./hardening.ts";
 
 /** No O/0 or I/1 — codes get read out loud and written on a form. */
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -60,8 +61,8 @@ export function toPublicReport(report: ItemReport): PublicReport {
   return {
     id: report.id,
     kind: report.kind,
-    title: report.title,
-    description: report.description,
+    title: redactContactDetails(report.title),
+    description: redactContactDetails(report.description),
     category: report.category,
     colors: report.colors,
     brand: report.brand,

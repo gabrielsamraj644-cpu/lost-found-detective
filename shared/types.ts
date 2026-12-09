@@ -152,6 +152,8 @@ export interface MatchCandidate {
   handover: string | null;
   /** Collection code issued once ownership is confirmed. */
   claimCode: string | null;
+  /** Ownership attempts used so far; capped so answers cannot be brute-forced. */
+  attempts: number;
 }
 
 export interface Challenge {

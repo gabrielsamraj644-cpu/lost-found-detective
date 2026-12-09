@@ -276,3 +276,108 @@ describe("GET /api/claims/:code", () => {
     expect(response.body.foundItem.reporterName).toBeUndefined();
   });
 });
+
+describe("upload hardening", () => {
+  it("rejects a renamed non-image even when the client claims image/jpeg", async () => {
+    const response = await request(app)
+      .post("/api/reports")
+      .field("kind", "lost")
+      .field("title", "Fake photo upload")
+      .field("description", "A description long enough to pass validation for the test")
+      .field("category", "other")
+      .field("location", "Library")
+      .field("occurredAt", "2026-12-09T10:00:00.000Z")
+      .field("reporterName", "Aarav")
+      .field("reporterContact", "aarav@college.edu")
+      .attach("photo", Buffer.from("this is not an image"), {
+        filename: "renamed.jpg",
+        contentType: "image/jpeg",
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toContain("valid JPG");
+  });
+});
+
+describe("public projection", () => {
+  it("redacts contact details pasted into a description", async () => {
+    const report = store.addReport({
+      kind: "lost",
+      title: "Blue water bottle",
+      description: "Blue steel bottle with a dented cap. Call 99887 76655 or aarav@college.edu.",
+      category: "other",
+      colors: ["Blue"],
+      brand: null,
+      distinctiveMarks: ["dented cap"],
+      location: "Canteen",
+      occurredAt: "2026-12-09T09:00:00.000Z",
+      photoUrl: null,
+      vision: null,
+      reporterName: "Aarav",
+      reporterContact: "aarav@college.edu",
+    });
+
+    const response = await request(app).get(`/api/reports/${report.id}`);
+    expect(response.status).toBe(200);
+    expect(response.body.report.description).not.toContain("99887");
+    expect(response.body.report.description).not.toContain("aarav@college.edu");
+    expect(response.body.report.description).toContain("Blue steel bottle");
+  });
+});
+
+describe("ownership attempt cap", () => {
+  it("locks a match after five failed attempts", async () => {
+    const lost = store.addReport({
+      kind: "lost",
+      title: "Lost green umbrella",
+      description: "Green folding umbrella with a wooden handle",
+      category: "other",
+      colors: ["Green"],
+      brand: null,
+      distinctiveMarks: ["wooden handle"],
+      location: "Main gate",
+      occurredAt: "2026-12-09T09:00:00.000Z",
+      photoUrl: null,
+      vision: null,
+      reporterName: "Aarav",
+      reporterContact: "aarav@college.edu",
+    });
+    const found = store.addReport({
+      kind: "found",
+      title: "Green umbrella at the gate",
+      description: "Green folding umbrella with a wooden handle",
+      category: "other",
+      colors: ["Green"],
+      brand: null,
+      distinctiveMarks: ["wooden handle"],
+      location: "Main gate",
+      occurredAt: "2026-12-09T09:30:00.000Z",
+      photoUrl: null,
+      vision: null,
+      reporterName: "Meera",
+      reporterContact: "meera@college.edu",
+    });
+    const match = store.addMatch({
+      lostId: lost.id,
+      foundId: found.id,
+      score: 0.82,
+      reasons: [],
+      challenges: [],
+      verification: null,
+      handover: null,
+    });
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await request(app)
+        .post(`/api/matches/${match.id}/verify`)
+        .send({ answers: [] });
+      expect(response.status).toBe(200);
+    }
+
+    const blocked = await request(app)
+      .post(`/api/matches/${match.id}/verify`)
+      .send({ answers: [] });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error).toContain("Five ownership attempts");
+  });
+});
