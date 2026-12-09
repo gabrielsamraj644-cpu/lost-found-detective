@@ -1,40 +1,22 @@
-# Netlify hosts the built SPA and proxies API traffic to the Cloud Run service.
+# Netlify hosts the built SPA and runs the Express API as a Netlify Server.
 #
-# The browser only ever talks to one origin, so there is no CORS setup and no
-# API base URL to configure in the client. Replace YOUR-SERVICE below with the
-# host Cloud Run prints after the first deploy:
+# Netlify Server is a long-lived Node process, so the same server/index.ts that
+# runs on Cloud Run runs here with no adapter and no Google Cloud account.
+# Netlify serves the files in `publish` from the CDN first (index.html, /assets)
+# and forwards everything else — /api/* and /uploads/* — to the server, which
+# owns its own routing. Do not add a `/*` → /index.html redirect: redirects run
+# before the server and would swallow the API.
 #
-#   gcloud run services describe lost-found-detective \
-#     --region asia-south1 --format='value(status.url)'
-#
-# The API must be deployed and publicly reachable before this site will work.
+# The server entry is netlify/server/index.ts. It points state and uploads at
+# /tmp (the only writable path) and seeds the demo pair when the store is empty.
 
 [build]
   command = "npm run build"
   publish = "dist"
 
 [build.environment]
-  NODE_VERSION = "22"
-
-# API and uploads are proxied to Cloud Run. Keep these rules before the SPA
-# fallback, otherwise /api/* would be answered with index.html.
-[[redirects]]
-  from = "/api/*"
-  to = "https://YOUR-SERVICE.run.app/api/:splat"
-  status = 200
-  force = true
-
-[[redirects]]
-  from = "/uploads/*"
-  to = "https://YOUR-SERVICE.run.app/uploads/:splat"
-  status = 200
-  force = true
-
-# Client-side routing: every other path renders the app shell.
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200
+  # Netlify Server requires Node 24 or later.
+  NODE_VERSION = "24"
 
 [[headers]]
   for = "/*"

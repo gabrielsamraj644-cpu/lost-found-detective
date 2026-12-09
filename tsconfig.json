@@ -19,5 +19,5 @@
     "noEmit": true,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src", "server", "shared", "tests", "vite.config.ts"]
+  "include": ["src", "server", "shared", "tests", "netlify", "vite.config.ts"]
 }

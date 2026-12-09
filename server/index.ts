@@ -351,7 +351,9 @@ function normaliseDate(value: string): string {
   return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
 }
 
-if (process.env.NODE_ENV !== "test") {
+// Netlify Server imports this module and starts the listener itself, after it
+// has pointed the store at /tmp and planted the demo pair.
+if (process.env.NODE_ENV !== "test" && process.env.NO_AUTO_LISTEN !== "1") {
   const app = createApp();
   app.listen(PORT, () => {
     console.log(`Lost & Found Detective API on http://localhost:${PORT}`);

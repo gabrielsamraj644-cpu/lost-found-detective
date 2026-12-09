@@ -48,7 +48,7 @@ Nothing is returned on a score alone: a match always passes through an ownership
 | Full loop, one page | Report a lost/found item → vision + matching → ownership questions → handover plan + collection code → desk lookup. No account wall, so a judge can walk the whole flow in three minutes. |
 | Deterministic decision core | Six weighted signals in `shared/matching.ts`; every contribution is shown as a plain-language reason next to the score. |
 | Agentic where it matters | Gemini reads photos and writes/grades ownership questions; a failed or slow call degrades to a deterministic fallback instead of blocking the request. |
-| Tests | **103 tests** across 10 files, no network or API key required (`npm test`). |
+| Tests | **106 tests** across 11 files, no network or API key required (`npm test`). |
 | Accessibility | Lighthouse **100 / 100 / 100** (accessibility, best practices, SEO). |
 | Security | Magic-byte upload checks, PII redaction in public projections, rate limiting, five-attempt ownership cap, CSP and hardened headers. |
 | Performance | Production bundle **181 kB / 58 kB gzip**; in-memory matching at campus scale in single-digit milliseconds (see Benchmarks). |
@@ -161,7 +161,7 @@ larger deployment needs durable multi-instance storage.
 ## Testing
 
 ```bash
-npm test          # 103 tests, no network required
+npm test          # 106 tests, no network required
 npm run test:watch
 ```
 
@@ -180,6 +180,7 @@ build on every push.
 | `tests/handover.test.ts` | Handover text content and a check that contact details never leak into it |
 | `tests/hardening.test.ts` | Image magic bytes, contact-detail redaction, sliding-window rate limiting |
 | `tests/client.test.ts` | Browser client error wording: proxy 502, JSON server errors, 413, and network failure |
+| `tests/demo.test.ts` | Netlify boot seed: creates the demo pair and a match, is idempotent, and never touches a populated store |
 | `tests/api.test.ts` | Real HTTP: health, validation failures, JSON 404, spoofed upload rejection, PII redaction, end-to-end match creation, answer grading, attempt cap, `/api/search`, `/api/claims/:code` |
 
 Genuine bugs found and fixed by these tests during the build: a plural-stemming error, an
@@ -362,25 +363,40 @@ and deploys to Cloud Run with `--allow-unauthenticated`, `PORT=8080`, 1 vCPU / 5
 `GEMINI_API_KEY` mounted from Secret Manager. Uploads and state live under `/tmp`, which is
 writable in the container; on a scale-to-zero instance they are intentionally ephemeral.
 
-### Deploying the frontend to Netlify (optional)
+### Deploying to Netlify with Netlify Server (no Google Cloud account)
 
-Netlify can serve the SPA, but it cannot run this Express API as-is: the store is
-in-memory and uploads are written to disk, so a serverless function would lose state
-between requests. The included `netlify.toml` therefore publishes `dist/` and proxies
-`/api/*` and `/uploads/*` to the Cloud Run service, which keeps the browser on one origin
-and avoids CORS entirely.
+Netlify can now run a long-lived Node server, so the Express API runs there unchanged as a
+**Netlify Server**. This is the zero-billing live-demo path: no Google Cloud project, no
+billing account, and no API key required.
 
-1. Deploy the API to Cloud Run first (above) and copy the URL it prints.
-2. Replace `YOUR-SERVICE` in the two `[[redirects]]` blocks in `netlify.toml`.
-3. Push, then in Netlify choose **Add new site → Import an existing project → GitHub** and
-   pick `lost-found-detective`. The build command (`npm run build`) and publish directory
-   (`dist`) come from `netlify.toml`; no environment variables are needed.
-4. Smoke-test the Netlify URL end to end: report → verify → collection code → desk.
+- `netlify/server/index.ts` is the server entry. It points state and uploads at `/tmp` (the
+  only writable path), sets `NO_AUTO_LISTEN=1`, starts the Express app, then seeds the demo
+  pair on boot.
+- `netlify.toml` sets `NODE_VERSION = "24"` (required by Netlify Server) and publishes
+  `dist/`. It deliberately has **no redirects**: Netlify serves static files first and
+  forwards `/api/*` and `/uploads/*` to the server. A `/*` → `/index.html` rule would run
+  before the server and intercept the API.
+- Netlify empties `/tmp` when an instance stops and scales to zero after idle minutes, so
+  `seedDemo` inserts the demo lost/found pair whenever the store is empty. It is
+  idempotent, so a warm instance is never modified.
 
-`GEMINI_API_KEY` stays on Cloud Run and never reaches Netlify. If the API moves, update both
-redirects. Netlify's proxy buffers uploads, so keep demo photos comfortably below 6 MB; the
-seeded photo already is. Netlify is a presentation layer here, not a replacement for the
-Cloud Run requirement.
+Setup:
+
+1. In Netlify choose **Add new site → Import an existing project → GitHub** and pick
+   `gabrielsamraj644-cpu/lost-found-detective`, branch `main`. The site **must be
+   Git-linked**: a drag-and-drop deploy never builds `netlify/server/`.
+2. Leave the base directory empty. The build command (`npm run build`) and publish
+   directory (`dist`) come from `netlify.toml`. No environment variables are needed.
+3. Deploy. The first request after idle takes a few seconds while the instance starts and
+   the demo pair is seeded.
+
+Verify against the Netlify URL: `/api/health` reports two reports and one match, the Matches
+tab shows the demo candidate, and report → verify → collection code → desk works end to end.
+Responses never include answer keys or contact details.
+
+Netlify Server is an Early Access feature; accounts created before 16 December 2026 can use
+it free until 7 January 2027. Cloud Run above remains the primary, production-shaped path;
+Netlify Server is the no-billing demo mirror of the same Express app.
 
 ### Architecture
 
