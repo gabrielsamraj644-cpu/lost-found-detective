@@ -1,0 +1,58 @@
+# Build the image in Cloud Build, push it, and deploy it to Cloud Run.
+#
+# One-off setup (per project):
+#   gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
+#       artifactregistry.googleapis.com secretmanager.googleapis.com
+#   gcloud secrets create gemini-api-key --replication-policy=automatic
+#   printf '%s' "$GEMINI_API_KEY" | gcloud secrets versions add gemini-api-key --data-file=-
+#   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+#       --member="serviceAccount:$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')-compute@developer.gserviceaccount.com" \
+#       --role="roles/secretmanager.secretAccessor"
+#
+# Then:
+#   gcloud builds submit --config cloudbuild.yaml
+#
+substitutions:
+  _SERVICE: lost-found-detective
+  _REGION: us-central1
+  _GEMINI_MODEL: gemini-3.5-flash-lite
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --tag=gcr.io/$PROJECT_ID/${_SERVICE}:$SHORT_SHA
+      - .
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - gcr.io/$PROJECT_ID/${_SERVICE}:$SHORT_SHA
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=gcr.io/$PROJECT_ID/${_SERVICE}:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --cpu=1
+      - --memory=512Mi
+      - --min-instances=0
+      - --max-instances=2
+      - --set-env-vars=GEMINI_MODEL=${_GEMINI_MODEL}
+      # The Gemini key is read from Secret Manager, never baked into the image.
+      - --set-secrets=GEMINI_API_KEY=gemini-api-key:latest
+
+images:
+  - gcr.io/$PROJECT_ID/${_SERVICE}:$SHORT_SHA
+
+options:
+  logging: CLOUD_LOGGING_ONLY

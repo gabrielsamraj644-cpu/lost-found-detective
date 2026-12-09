@@ -1,23 +1,25 @@
 /**
- * A single possible match: score, reasons, ownership questions, verdict.
+ * A single possible match.
  *
- * The component is intentionally explicit about uncertainty. A score is shown
- * next to a plain-language label, and the verdict never reads as a guarantee.
+ * The design rule here: a score is never shown alone. It sits in a dial next to
+ * a plain-language label, and every contribution is listed underneath. An
+ * uncertainty is stated in words, not hidden behind a colour.
  */
 import { useState } from "react";
-import type { ItemReport, MatchCandidate } from "../../shared/types.ts";
+import type { MatchCandidate, PublicReport } from "../../shared/types.ts";
 import { confidenceLabel } from "../../shared/matching.ts";
+import { TicketIcon } from "./Icons.tsx";
 
-function scoreClass(score: number): string {
-  if (score >= 0.65) return "score";
-  if (score >= 0.5) return "score mid";
-  return "score low";
+function dialTone(score: number): string {
+  if (score >= 0.65) return "score-dial";
+  if (score >= 0.5) return "score-dial mid";
+  return "score-dial low";
 }
 
 export interface MatchCardProps {
   match: MatchCandidate;
-  lost?: ItemReport;
-  found?: ItemReport;
+  lost?: PublicReport;
+  found?: PublicReport;
   onVerify: (answers: string[]) => Promise<void>;
   busy: boolean;
 }
@@ -37,46 +39,58 @@ export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps
   return (
     <article className="match" aria-labelledby={`match-${match.id}`}>
       <div className="match-top">
-        <span className={scoreClass(match.score)}>{Math.round(match.score * 100)}%</span>
-        <div>
+        <div
+          className={dialTone(match.score)}
+          style={{ "--pct": Math.round(match.score * 100) } as React.CSSProperties}
+          aria-hidden="true"
+        >
+          <b>{Math.round(match.score * 100)}</b>
+        </div>
+
+        <div style={{ minWidth: 0, flex: 1 }}>
           <h3 className="match-title" id={`match-${match.id}`}>
             {confidenceLabel(match.score)}
+            {verdict && (
+              <span className={`badge ${unlikely ? "bad" : verdict === "confirmed" ? "ok" : "warn"}`}>
+                {verdict}
+              </span>
+            )}
           </h3>
           <p className="match-sub">
-            {lost ? `Lost: ${lost.title}` : "Lost report"} · {found ? `Found: ${found.title}` : "Found report"}
+            {lost ? lost.title : "Lost report"} · {found ? found.title : "Found report"}
+            {found ? ` · ${found.location}` : ""}
           </p>
         </div>
-        {verdict && (
-          <span className={`tag ${unlikely ? "lost" : "resolved"}`}>
-            {verdict}
-          </span>
-        )}
       </div>
 
-      <ul className="reasons">
-        {match.reasons.slice(0, 5).map((reason, index) => (
-          <li key={`${reason.label}-${index}`}>
-            <strong>{reason.label}:</strong> {reason.detail}
-          </li>
-        ))}
-      </ul>
+      {match.reasons.length > 0 && (
+        <ul className="reasons">
+          {match.reasons.slice(0, 5).map((reason, index) => (
+            <li key={`${reason.label}-${index}`}>
+              <span className="r-label">{reason.label}</span>
+              <span className="r-detail">{reason.detail}</span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {showForm && (
-        <form className="q" onSubmit={submit}>
-          <p style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 10, lineHeight: 1.55 }}>
+        <form className="questions" onSubmit={submit}>
+          <p className="q-intro">
             {unlikely
-              ? "The answers were not specific enough. Add a detail a stranger could not guess, then try again."
-              : "Ownership check — answer what you can. The verification agent grades these answers."}
+              ? "Those answers were not specific enough. Add a detail a stranger could not guess, then try again."
+              : "Ownership check. Answer what you can — the verification agent grades these."}
           </p>
+
           {match.challenges.map((challenge, index) => (
-            <div key={challenge.id} style={{ marginBottom: 10 }}>
+            <div className="q-field" key={challenge.id}>
               <label htmlFor={`${match.id}-${challenge.id}`}>{challenge.question}</label>
               <input
                 id={`${match.id}-${challenge.id}`}
                 value={answers[index] ?? ""}
-                onChange={(e) => {
+                onChange={(event) => {
                   const next = [...answers];
-                  next[index] = e.target.value;
+                  next[index] = event.target.value;
                   setAnswers(next);
                 }}
                 maxLength={600}
@@ -84,9 +98,12 @@ export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps
               />
             </div>
           ))}
-          <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>
-            {busy ? "Checking…" : unlikely ? "Try again" : "Submit answers"}
-          </button>
+
+          <div>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>
+              {busy ? "Checking…" : unlikely ? "Try again" : "Submit answers"}
+            </button>
+          </div>
         </form>
       )}
 
@@ -100,10 +117,24 @@ export function MatchCard({ match, lost, found, onVerify, busy }: MatchCardProps
                   ? "Likely the same item"
                   : "Not enough evidence"}
             </strong>{" "}
-            ({Math.round(match.verification.confidence * 100)}% confidence) —{" "}
+            · {Math.round(match.verification.confidence * 100)}% confidence —{" "}
             {match.verification.rationale}
           </div>
+
           {match.handover && <p className="handover">{match.handover}</p>}
+
+          {match.claimCode && (
+            <div className="ticket">
+              <span className="ticket-label">
+                <TicketIcon /> Collection code
+              </span>
+              <span className="ticket-code">{match.claimCode}</span>
+              <span className="ticket-note">
+                Show this code at the lost &amp; found desk. The desk can verify it on the
+                Collect an item page.
+              </span>
+            </div>
+          )}
         </>
       )}
     </article>

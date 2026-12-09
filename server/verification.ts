@@ -2,7 +2,7 @@
  * Ownership verification agent.
  *
  * Generates two or three questions whose answers a genuine owner would know
- * but a finder — or someone browsing a public listing — would not. The agent
+ * but a finder â€” or someone browsing a public listing â€” would not. The agent
  * also grades answers when they are supplied.
  */
 import { GoogleGenAI } from "@google/genai";
@@ -11,6 +11,8 @@ import type { Challenge, ItemReport, Verdict, VerificationResult } from "../shar
 const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
 const API_KEY = process.env.GEMINI_API_KEY ?? "";
 const DEMO = process.env.DEMO_MODE === "1" || !API_KEY;
+/** Never hold an HTTP request open on a slow model call. */
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25_000;
 
 interface PairContext {
   lost: ItemReport;
@@ -31,7 +33,7 @@ export function defaultChallenges(context: PairContext): Challenge[] {
       question:
         lost.category === "wallet" || lost.category === "bag"
           ? "What was inside it when it went missing?"
-          : "Was anything attached to it — a strap, tag, cover or lanyard?",
+          : "Was anything attached to it â€” a strap, tag, cover or lanyard?",
       expected: "Specific contents or attachments that are not described in the public report.",
     },
     {
@@ -69,7 +71,7 @@ Two reports were flagged as a possible match. Write ownership questions.
 
 Rules:
 - Ask about details a real owner would know and a stranger could not guess.
-- Never repeat information already public in the reports — that proves nothing.
+- Never repeat information already public in the reports â€” that proves nothing.
 - Prefer specific, answerable questions over vague ones.
 - Use plain language, one sentence each.
 - Return exactly three questions.
@@ -103,7 +105,7 @@ export async function generateChallenges(context: PairContext): Promise<Challeng
   };
 
   try {
-    const ai = new GoogleGenAI({ apiKey: API_KEY });
+    const ai = new GoogleGenAI({ apiKey: API_KEY, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
     const response = await ai.models.generateContent({
       model: MODEL,
       contents: [{ role: "user", parts: [{ text: `${PROMPT}\n\nReports:\n${JSON.stringify(brief, null, 2)}` }] }],
@@ -178,7 +180,7 @@ export async function gradeAnswers(
 
   const { lost, found } = context;
   try {
-    const ai = new GoogleGenAI({ apiKey: API_KEY });
+    const ai = new GoogleGenAI({ apiKey: API_KEY, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
     const response = await ai.models.generateContent({
       model: MODEL,
       contents: [
@@ -250,3 +252,4 @@ export async function gradeAnswers(
         };
   }
 }
+

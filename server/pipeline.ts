@@ -19,6 +19,7 @@ import type {
 import { confidenceLabel, rankMatches } from "../shared/matching.ts";
 import { analyseImage, visionConfigured, visionModel } from "./vision.ts";
 import { defaultChallenges, generateChallenges, gradeAnswers } from "./verification.ts";
+import { generateClaimCode } from "./claims.ts";
 import type { Store } from "./store.ts";
 
 const now = () => Date.now();
@@ -223,13 +224,17 @@ export async function verifyMatch(
     });
   } else {
     const handover = buildHandover(lost, found, result);
+    // A confirmed match gets a collection code the desk can verify.
+    const claimCode =
+      result.verdict === "confirmed" ? (candidate.claimCode ?? generateClaimCode()) : null;
     notification =
       result.verdict === "confirmed"
-        ? `Confirmed. ${lost.reporterName} and ${found.reporterName} are both notified with a handover plan.`
+        ? `Confirmed. ${lost.reporterName} and ${found.reporterName} are both notified, and a collection code was issued.`
         : `Likely match. ${lost.reporterName} and ${found.reporterName} are notified, and ${found.reporterName} is asked to check one detail in person before handing the item over.`;
     store.updateMatch(matchId, {
       verification: result,
       handover,
+      claimCode,
     });
     trace.push({
       agent: "notification",

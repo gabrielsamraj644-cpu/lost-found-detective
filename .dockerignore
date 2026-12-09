@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+server/uploads
+server/data
+tests
+coverage
+*.log
+README.md
+Dockerfile
+.dockerignore
+cloudbuild.yaml

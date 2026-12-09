@@ -2,25 +2,38 @@
  * HTTP layer.
  *
  * Express is used deliberately: it is small, well understood, and easy to read.
- * Every route is thin — validation, one store or pipeline call, one response.
+ * Every route is thin â€” validation, one store or pipeline call, one response.
  */
 import "dotenv/config";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
-import { mkdirSync, readFileSync } from "node:fs";
-import { resolve, extname } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { resolve, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { createReportSchema, type CreateReportResponse, type HealthResponse, type VerifyResponse } from "../shared/types.ts";
+import {
+  CATEGORIES,
+  createReportSchema,
+  type ClaimResponse,
+  type CreateReportResponse,
+  type HealthResponse,
+  type SearchResponse,
+  type VerifyResponse,
+} from "../shared/types.ts";
+import { searchReports } from "../shared/matching.ts";
 import { Store } from "./store.ts";
 import { ingestReport, verifyMatch } from "./pipeline.ts";
 import { visionConfigured, visionModel } from "./vision.ts";
+import { findByClaimCode, firstName, toPublicReport } from "./claims.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const UPLOAD_DIR = resolve(process.env.UPLOAD_DIR ?? "server/uploads");
 const STATE_FILE = process.env.STATE_FILE ?? "server/data/state.json";
+const DIST_DIR = resolve(process.env.DIST_DIR ?? "dist");
 const MAX_BYTES = 8 * 1024 * 1024;
 const ALLOWED = new Set(["image/jpeg", "image/png", "image/webp"]);
+const CATEGORY_SET = new Set<string>(CATEGORIES);
+const VERSION = "1.1.0";
 
 mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -47,6 +60,31 @@ const upload = multer({
 export function createApp() {
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+
+  // A small, explicit header set: no framework, no surprises.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader(
+      "Content-Security-Policy",
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://api.fontshare.com https://fonts.googleapis.com",
+        "font-src 'self' data: https://cdn.fontshare.com https://fonts.gstatic.com",
+        "img-src 'self' data: blob:",
+        "connect-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+      ].join("; "),
+    );
+    next();
+  });
+
   app.use(express.json({ limit: "64kb" }));
 
   // Photos are served read-only; no directory listing is exposed.
@@ -60,6 +98,7 @@ export function createApp() {
       model: visionModel,
       reports,
       matches,
+      version: VERSION,
     });
   });
 
@@ -69,7 +108,8 @@ export function createApp() {
       res.status(400).json({ error: "kind must be 'lost' or 'found'." });
       return;
     }
-    res.json({ reports: store.listReports(kind) });
+    // Public list: no contact details, ever.
+    res.json({ reports: store.listReports(kind).map(toPublicReport) });
   });
 
   app.get("/api/reports/:id", (req: Request, res: Response) => {
@@ -78,10 +118,62 @@ export function createApp() {
       res.status(404).json({ error: "Report not found." });
       return;
     }
-    res.json({ report });
+    res.json({ report: toPublicReport(report) });
+  });
+
+  /**
+   * Public search over found items.
+   * GET /api/search?q=navy+backpack&category=bag&location=library&days=30
+   */
+  app.get("/api/search", (req: Request, res: Response<SearchResponse | { error: string }>) => {
+    const q = typeof req.query.q === "string" ? req.query.q.slice(0, 200) : "";
+    const category = typeof req.query.category === "string" ? req.query.category : null;
+    const location = typeof req.query.location === "string" ? req.query.location.slice(0, 120) : null;
+    const days = Number(req.query.days);
+
+    if (category && !CATEGORY_SET.has(category)) {
+      res.status(400).json({ error: "Unknown category." });
+      return;
+    }
+
+    const hits = searchReports(store.listReports("found"), {
+      text: q,
+      category,
+      location,
+      withinHours: Number.isFinite(days) && days > 0 ? days * 24 : null,
+    });
+
+    res.json({
+      query: q,
+      total: hits.length,
+      hits: hits.map((hit) => ({ ...hit, report: toPublicReport(hit.report) })),
+    });
+  });
+
+  /** Redeem a collection code at the desk. */
+  app.get("/api/claims/:code", (req: Request, res: Response<ClaimResponse | { error: string }>) => {
+    const match = findByClaimCode(store.listMatches(), String(req.params.code));
+    if (!match) {
+      res.status(404).json({ error: "That code is not recognised." });
+      return;
+    }
+    const lost = store.getReport(match.lostId);
+    const found = store.getReport(match.foundId);
+    if (!lost || !found) {
+      res.status(404).json({ error: "The reports behind that code are gone." });
+      return;
+    }
+    res.json({
+      claimCode: match.claimCode ?? "",
+      foundItem: toPublicReport(found),
+      collectorName: firstName(lost.reporterName),
+      handover: match.handover ?? "",
+      collectedAt: match.createdAt,
+    });
   });
 
   app.get("/api/matches", (_req: Request, res: Response) => {
+    // Match cards include challenge questions but never the other party's contact.
     res.json({ matches: store.listMatches() });
   });
 
@@ -165,6 +257,28 @@ export function createApp() {
     res.status(404).json({ error: "Not found." });
   });
 
+  // In production the API also serves the built single-page app, so the whole
+  // product is one container on Cloud Run. During development Vite serves it.
+  if (existsSync(DIST_DIR)) {
+    app.use(
+      express.static(DIST_DIR, {
+        index: "index.html",
+        maxAge: "1h",
+        setHeaders: (res, path) => {
+          // Hashed assets can be cached; the shell must always be revalidated so
+          // a deploy is picked up on the next visit.
+          if (path.endsWith("index.html") || path.endsWith("robots.txt")) {
+            res.setHeader("Cache-Control", "no-cache");
+          }
+        },
+      }),
+    );
+    app.get("*", (_req: Request, res: Response) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(join(DIST_DIR, "index.html"));
+    });
+  }
+
   // Central error handler: never leak a stack trace to the client.
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error("[api]", error.message);
@@ -203,3 +317,4 @@ if (process.env.NODE_ENV !== "test") {
     console.log(`Gemini: ${visionConfigured ? `configured (${visionModel})` : "demo mode"}`);
   });
 }
+

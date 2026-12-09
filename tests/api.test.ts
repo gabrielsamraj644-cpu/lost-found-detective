@@ -5,7 +5,7 @@ process.env.NODE_ENV = "test";
 process.env.DEMO_MODE = "1";
 process.env.GEMINI_API_KEY = "";
 
-const { createApp } = await import("../server/index.ts");
+const { createApp, store } = await import("../server/index.ts");
 
 const app = createApp();
 
@@ -163,5 +163,116 @@ describe("GET /api/reports", () => {
 
     const bad = await request(app).get("/api/reports?kind=stolen");
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("GET /api/search", () => {
+  it("finds a handed-in item and hides contact details", async () => {
+    await request(app)
+      .post("/api/reports")
+      .field("kind", "found")
+      .field("title", "Crimson umbrella")
+      .field("description", "Crimson red umbrella with a wooden handle and a torn panel")
+      .field("category", "accessory")
+      .field("colors", JSON.stringify(["Red"]))
+      .field("distinctiveMarks", JSON.stringify(["wooden handle"]))
+      .field("location", "Library entrance")
+      .field("occurredAt", new Date().toISOString())
+      .field("reporterName", "Meera Krishnan")
+      .field("reporterContact", "meera@college.edu");
+
+    const response = await request(app).get("/api/search?q=crimson%20umbrella");
+
+    expect(response.status).toBe(200);
+    expect(response.body.query).toBe("crimson umbrella");
+    expect(response.body.total).toBeGreaterThan(0);
+
+    const hit = response.body.hits[0];
+    expect(hit.report.title).toBe("Crimson umbrella");
+    expect(hit.score).toBeGreaterThan(0);
+    expect(hit.report.reporterContact).toBeUndefined();
+    expect(hit.report.reporterName).toBeUndefined();
+  });
+
+  it("browses found items when the query is empty", async () => {
+    const response = await request(app).get("/api/search");
+    expect(response.status).toBe(200);
+    expect(Array.isArray(response.body.hits)).toBe(true);
+    for (const hit of response.body.hits) {
+      expect(hit.report.kind).toBe("found");
+    }
+  });
+
+  it("rejects an unknown category", async () => {
+    const response = await request(app).get("/api/search?category=spaceship");
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBeTruthy();
+  });
+});
+
+describe("GET /api/claims/:code", () => {
+  it("404s a code that was never issued", async () => {
+    const response = await request(app).get("/api/claims/LF-ZZZZ");
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBeTruthy();
+  });
+
+  it("redeems a confirmed code and shows only what the desk needs", async () => {
+    const lost = store.addReport({
+      kind: "lost",
+      title: "Lost brown wallet",
+      description: "Brown leather wallet with a broken clasp",
+      category: "wallet",
+      colors: ["Brown"],
+      brand: null,
+      distinctiveMarks: ["broken clasp"],
+      location: "Main gate",
+      occurredAt: "2026-12-09T11:45:00.000Z",
+      photoUrl: null,
+      vision: null,
+      reporterName: "Aarav Sharma",
+      reporterContact: "aarav@college.edu",
+    });
+
+    const found = store.addReport({
+      kind: "found",
+      title: "Brown wallet at the gate",
+      description: "Brown leather wallet with a broken clasp",
+      category: "wallet",
+      colors: ["Brown"],
+      brand: null,
+      distinctiveMarks: ["broken clasp"],
+      location: "Main gate",
+      occurredAt: "2026-12-09T12:00:00.000Z",
+      photoUrl: null,
+      vision: null,
+      reporterName: "Meera Krishnan",
+      reporterContact: "meera@college.edu",
+    });
+
+    store.addMatch({
+      lostId: lost.id,
+      foundId: found.id,
+      score: 0.91,
+      reasons: [],
+      challenges: [],
+      verification: {
+        verdict: "confirmed",
+        confidence: 0.94,
+        rationale: "The answers matched details only the owner would know.",
+      },
+      handover: "Hand it over at the library desk before 6pm.",
+      claimCode: "LF-4M8P",
+    });
+
+    const response = await request(app).get("/api/claims/lf4m8p");
+
+    expect(response.status).toBe(200);
+    expect(response.body.claimCode).toBe("LF-4M8P");
+    expect(response.body.foundItem.title).toBe("Brown wallet at the gate");
+    expect(response.body.collectorName).toBe("Aarav");
+    expect(response.body.handover).toContain("library desk");
+    expect(response.body.foundItem.reporterContact).toBeUndefined();
+    expect(response.body.foundItem.reporterName).toBeUndefined();
   });
 });

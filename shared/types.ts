@@ -5,46 +5,17 @@
  * (forms, result cards), so they contain no runtime dependencies beyond zod.
  */
 import { z } from "zod";
+import { CATEGORIES, ITEM_KINDS } from "./catalogue.ts";
+import type { Category, ItemKind, ReportStatus } from "./catalogue.ts";
 
-export const ITEM_KINDS = ["lost", "found"] as const;
-export type ItemKind = (typeof ITEM_KINDS)[number];
-
-export const REPORT_STATUSES = ["open", "matched", "resolved"] as const;
-export type ReportStatus = (typeof REPORT_STATUSES)[number];
-
-/** Canonical colour families so "maroon" and "dark red" compare equal. */
-export const COLOR_FAMILIES = [
-  "black",
-  "white",
-  "grey",
-  "red",
-  "orange",
-  "yellow",
-  "green",
-  "blue",
-  "purple",
-  "pink",
-  "brown",
-  "gold",
-  "silver",
-  "multi",
-] as const;
-export type ColorFamily = (typeof COLOR_FAMILIES)[number];
-
-/** Item categories used for hard and soft filtering. */
-export const CATEGORIES = [
-  "id-card",
-  "phone",
-  "laptop",
-  "bag",
-  "wallet",
-  "keys",
-  "book",
-  "clothing",
-  "accessory",
-  "other",
-] as const;
-export type Category = (typeof CATEGORIES)[number];
+// Re-exported so server code can keep importing everything from one module.
+export {
+  CATEGORIES,
+  COLOR_FAMILIES,
+  ITEM_KINDS,
+  REPORT_STATUSES,
+} from "./catalogue.ts";
+export type { Category, ColorFamily, ItemKind, ReportStatus } from "./catalogue.ts";
 
 /** Attributes the vision agent extracts from a photo. */
 export interface VisionAttributes {
@@ -70,7 +41,8 @@ export interface VisionAttributes {
  * thrown away over a shape detail.
  */
 const stringList = z
-  .union([z.array(z.string()), z.string(), z.null(), z.undefined()])
+  .union([z.array(z.string()), z.string(), z.null()])
+  .optional()
   .transform((value): string[] => {
     if (value === null || value === undefined) return [];
     if (Array.isArray(value)) {
@@ -84,17 +56,24 @@ const stringList = z
 
 /** Optional text: models omit keys they have nothing to say about. */
 const nullableText = z
-  .union([z.string(), z.null(), z.undefined()])
+  .union([z.string(), z.null()])
+  .optional()
   .transform((value) => (value && value.trim() ? value.trim() : null));
 
 export const visionSchema = z.object({
-  category: z.union([z.string(), z.undefined()]).transform((v) => v ?? "other"),
+  category: z
+    .string()
+    .optional()
+    .transform((v) => v ?? "other"),
   colors: stringList,
   brand: nullableText,
   material: nullableText,
   distinctiveMarks: stringList,
   visibleText: stringList,
-  summary: z.union([z.string(), z.undefined()]).transform((v) => v ?? ""),
+  summary: z
+    .string()
+    .optional()
+    .transform((v) => v ?? ""),
   confidence: z.coerce.number().min(0).max(1).catch(0.4),
 });
 
@@ -171,6 +150,8 @@ export interface MatchCandidate {
   challenges: Challenge[];
   verification: VerificationResult | null;
   handover: string | null;
+  /** Collection code issued once ownership is confirmed. */
+  claimCode: string | null;
 }
 
 export interface Challenge {
@@ -215,4 +196,50 @@ export interface HealthResponse {
   model: string;
   reports: number;
   matches: number;
+  version: string;
+}
+
+/** One hit from the public found-item search. */
+export interface SearchHit {
+  report: PublicReport;
+  score: number;
+  reasons: MatchReason[];
+}
+
+/** Payload returned by GET /api/search. */
+export interface SearchResponse {
+  query: string;
+  total: number;
+  hits: SearchHit[];
+}
+
+/**
+ * A public, safe view of a report.
+ *
+ * The browse and search endpoints return this instead of the internal record so
+ * contact details and internal status can never leak through the API.
+ */
+export interface PublicReport {
+  id: string;
+  kind: ItemKind;
+  title: string;
+  description: string;
+  category: Category;
+  colors: string[];
+  brand: string | null;
+  location: string;
+  occurredAt: string;
+  photoUrl: string | null;
+  visionSummary: string | null;
+  status: ReportStatus;
+}
+
+/** What a lost-and-found desk sees when it redeems a collection code. */
+export interface ClaimResponse {
+  claimCode: string;
+  foundItem: PublicReport;
+  /** First name only — enough for the desk to hand over the item. */
+  collectorName: string;
+  handover: string;
+  collectedAt: string;
 }

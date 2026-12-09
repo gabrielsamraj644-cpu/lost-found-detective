@@ -5,10 +5,12 @@
  * error handling stays consistent.
  */
 import type {
+  ClaimResponse,
   CreateReportResponse,
   HealthResponse,
-  ItemReport,
   MatchCandidate,
+  PublicReport,
+  SearchResponse,
   VerifyResponse,
 } from "../shared/types.ts";
 
@@ -30,7 +32,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const text = await response.text();
-  const body = text ? (JSON.parse(text) as unknown) : null;
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
 
   if (!response.ok) {
     const message =
@@ -42,13 +51,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export interface SearchParams {
+  q?: string;
+  category?: string;
+  location?: string;
+  days?: number;
+}
+
 export const api = {
   health: () => request<HealthResponse>("/api/health"),
 
   reports: (kind?: "lost" | "found") =>
-    request<{ reports: ItemReport[] }>(`/api/reports${kind ? `?kind=${kind}` : ""}`),
+    request<{ reports: PublicReport[] }>(`/api/reports${kind ? `?kind=${kind}` : ""}`),
 
   matches: () => request<{ matches: MatchCandidate[] }>("/api/matches"),
+
+  search: (params: SearchParams) => {
+    const query = new URLSearchParams();
+    if (params.q?.trim()) query.set("q", params.q.trim());
+    if (params.category) query.set("category", params.category);
+    if (params.location?.trim()) query.set("location", params.location.trim());
+    if (params.days) query.set("days", String(params.days));
+    const suffix = query.toString();
+    return request<SearchResponse>(`/api/search${suffix ? `?${suffix}` : ""}`);
+  },
+
+  claim: (code: string) =>
+    request<ClaimResponse>(`/api/claims/${encodeURIComponent(code.trim())}`),
 
   createReport: (form: FormData) =>
     request<CreateReportResponse>("/api/reports", { method: "POST", body: form }),

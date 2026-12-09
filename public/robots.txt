@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# The app is a single page. API routes and uploaded photos are public read-only.
+Disallow: /api/matches

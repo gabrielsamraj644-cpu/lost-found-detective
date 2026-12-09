@@ -271,4 +271,124 @@ export function visionSummary(vision: VisionAttributes | null): string {
   return bits ? `${bits} — ${vision.summary}` : vision.summary;
 }
 
+/** Filters accepted by the public found-item search. */
+export interface SearchFilters {
+  text?: string;
+  category?: string | null;
+  location?: string | null;
+  /** Only include items found within this many hours. */
+  withinHours?: number | null;
+}
+
+export interface SearchResult {
+  report: ItemReport;
+  score: number;
+  reasons: MatchReason[];
+}
+
+/**
+ * Score one free-text query against one report.
+ *
+ * Search is deliberately different from pair matching: there is no second
+ * structured report to compare against, so the query is treated as a short
+ * description and scored on the signals a person actually types — words,
+ * category, place, and how recently the item turned up.
+ */
+export function scoreQuery(query: string, report: ItemReport, filters: SearchFilters = {}): SearchResult {
+  const reasons: MatchReason[] = [];
+  const trimmed = query.trim();
+
+  // --- text ---------------------------------------------------------------
+  let text = 0;
+  if (trimmed) {
+    const querySet = canonicalSet([trimmed]);
+    const reportSet = canonicalSet([descriptiveText(report)]);
+    text = Math.max(jaccard(querySet, reportSet), dice(querySet, reportSet) * 0.85);
+    // A direct substring hit on a distinctive word is worth more than overlap.
+    const lowered = descriptiveText(report).toLowerCase();
+    if (trimmed.length >= 4 && lowered.includes(trimmed.toLowerCase())) {
+      text = Math.max(text, 0.85);
+    }
+    if (text > 0.05) {
+      const shared = [...querySet].filter((t) => reportSet.has(t)).slice(0, 4).map(readableToken);
+      reasons.push({
+        label: shared.length ? "Matches your words" : "Related wording",
+        detail: shared.length ? `Shared terms: ${shared.join(", ")}.` : "The wording overlaps.",
+        weight: text * 0.55,
+      });
+    }
+  }
+
+  // --- category -----------------------------------------------------------
+  let category = 0;
+  if (filters.category && filters.category === report.category) {
+    category = 1;
+    reasons.push({
+      label: "Right category",
+      detail: `This is a ${report.category.replace("-", " ")}.`,
+      weight: 0.18,
+    });
+  }
+
+  // --- location -----------------------------------------------------------
+  let location = 0;
+  if (filters.location) {
+    location = locationSimilarity(filters.location, report.location);
+    if (location > 0.5) {
+      reasons.push({
+        label: "Near where you lost it",
+        detail: `Found at ${report.location}.`,
+        weight: location * 0.14,
+      });
+    }
+  }
+
+  // --- recency ------------------------------------------------------------
+  const ageHours = Math.max(0, (Date.now() - Date.parse(report.occurredAt)) / 3_600_000);
+  const recency = Number.isFinite(ageHours) ? Math.max(0.2, 1 - ageHours / (24 * 30)) : 0.2;
+
+  // --- filters ------------------------------------------------------------
+  if (filters.withinHours && Number.isFinite(ageHours) && ageHours > filters.withinHours) {
+    return { report, score: 0, reasons: [] };
+  }
+
+  // Text carries most of the weight when the user typed something; otherwise
+  // the score is mostly recency, so browsing still returns sensible order.
+  const score = trimmed
+    ? Math.min(1, text * 0.62 + category * 0.18 + location * 0.14 + recency * 0.06)
+    : Math.min(1, category * 0.4 + location * 0.25 + recency * 0.35);
+
+  if (!reasons.length && score > 0.2) {
+    reasons.push({
+      label: "Recently logged",
+      detail: "This item was handed in recently.",
+      weight: recency * 0.2,
+    });
+  }
+
+  return { report, score: Math.round(score * 1000) / 1000, reasons };
+}
+
+/** Rank a pool of found reports against a free-text query and filters. */
+export function searchReports(
+  reports: ItemReport[],
+  filters: SearchFilters,
+  limit = 20,
+): SearchResult[] {
+  const text = filters.text?.trim() ?? "";
+  if (!text && !filters.category && !filters.location && !filters.withinHours) {
+    // Browsing with no filters: newest first.
+    return [...reports]
+      .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
+      .slice(0, limit)
+      .map((report) => ({ report, score: 0, reasons: [] }));
+  }
+
+  return reports
+    .map((report) => scoreQuery(text, report, filters))
+    .filter((hit) => hit.score > 0.08)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
 export { tokenize, pct };

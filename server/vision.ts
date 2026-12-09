@@ -11,6 +11,8 @@ import { visionSchema, type VisionAttributes } from "../shared/types.ts";
 const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
 const API_KEY = process.env.GEMINI_API_KEY ?? "";
 const DEMO = process.env.DEMO_MODE === "1" || !API_KEY;
+/** Never hold an HTTP request open on a slow model call. */
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25_000;
 
 export const visionModel = MODEL;
 export const visionConfigured = !DEMO;
@@ -74,7 +76,7 @@ function demoVision(input: VisionInput): VisionAttributes {
 export async function analyseImage(input: VisionInput): Promise<VisionAttributes> {
   if (DEMO) return demoVision(input);
 
-  const ai = new GoogleGenAI({ apiKey: API_KEY });
+  const ai = new GoogleGenAI({ apiKey: API_KEY, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
   const response = await ai.models.generateContent({
     model: MODEL,
     contents: [
@@ -150,3 +152,4 @@ function normaliseCategory(raw: string): VisionAttributes["category"] {
   }
   return CATEGORY_ALIASES[key] ?? "other";
 }
+

@@ -117,9 +117,12 @@ export class Store {
     return this.state.matches.find((m) => m.lostId === lostId && m.foundId === foundId);
   }
 
-  addMatch(input: Omit<MatchCandidate, "id" | "createdAt">): MatchCandidate {
+  addMatch(
+    input: Omit<MatchCandidate, "id" | "createdAt" | "claimCode"> & { claimCode?: string | null },
+  ): MatchCandidate {
     const match: MatchCandidate = {
       ...input,
+      claimCode: input.claimCode ?? null,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     };

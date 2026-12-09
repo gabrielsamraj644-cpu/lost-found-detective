@@ -4,6 +4,7 @@ node_modules/
 # build output
 dist/
 dist-ssr/
+build/
 
 # environment — never commit real keys
 .env
@@ -12,6 +13,7 @@ dist-ssr/
 
 # runtime data & uploads
 server/uploads/
+server/data/
 data/
 *.db
 *.db-journal
