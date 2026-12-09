@@ -62,6 +62,9 @@ try {
   const lostResult = await post(lost, null);
   console.log(`lost report:  ${lostResult.report.id}`);
   console.log(`${lostResult.matches.length} match(es) created. Open ${BASE.replace("8787", "5173")} and check the Matches tab.`);
+  console.log(
+    "Demo answers (in the order asked): contents = black umbrella, spiral notebook, blue water bottle; tag = name and hostel room in black ink; front pocket = small silver key.",
+  );
 } catch (error) {
   console.error("Seed failed:", error.message);
   console.error("Is the API running? Try `npm run dev` first.");

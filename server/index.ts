@@ -24,7 +24,7 @@ import { searchReports } from "../shared/matching.ts";
 import { Store } from "./store.ts";
 import { ingestReport, verifyMatch } from "./pipeline.ts";
 import { visionConfigured, visionModel } from "./vision.ts";
-import { findByClaimCode, firstName, toPublicReport } from "./claims.ts";
+import { findByClaimCode, firstName, toPublicMatch, toPublicReport } from "./claims.ts";
 import { createRateLimiter, sniffImageMime } from "./hardening.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -191,8 +191,8 @@ export function createApp() {
   );
 
   app.get("/api/matches", (_req: Request, res: Response) => {
-    // Match cards include challenge questions but never the other party's contact.
-    res.json({ matches: store.listMatches() });
+    // Match cards include challenge questions but never the grader's rubric.
+    res.json({ matches: store.listMatches().map(toPublicMatch) });
   });
 
   app.post(
@@ -255,7 +255,10 @@ export function createApp() {
         photo,
       });
 
-      res.status(201).json(result);
+      res.status(201).json({
+        ...result,
+        matches: result.matches.map(toPublicMatch),
+      });
     },
   );
 
@@ -283,7 +286,10 @@ export function createApp() {
           .json({ error: "Five ownership attempts are used. Ask the lost-and-found desk to review this match." });
         return;
       }
-      res.json(result);
+      res.json({
+        ...result,
+        candidate: toPublicMatch(result.candidate),
+      });
     },
   );
 

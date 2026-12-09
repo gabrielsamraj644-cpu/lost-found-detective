@@ -134,6 +134,11 @@ describe("POST /api/matches/:id/verify", () => {
 
     expect(created.status).toBe(201);
     expect(lostResponse.body.matches.length).toBeGreaterThan(0);
+    for (const candidate of lostResponse.body.matches) {
+      for (const challenge of candidate.challenges) {
+        expect(challenge.expected).toBe("");
+      }
+    }
 
     const matchId = lostResponse.body.matches[0].id;
     const verify = await request(app)
@@ -148,6 +153,7 @@ describe("POST /api/matches/:id/verify", () => {
 
     expect(verify.status).toBe(200);
     expect(verify.body.candidate.verification).toBeTruthy();
+    expect(verify.body.candidate.challenges.every((challenge: { expected: string }) => challenge.expected === "")).toBe(true);
     expect(["confirmed", "likely", "unlikely"]).toContain(
       verify.body.candidate.verification.verdict,
     );

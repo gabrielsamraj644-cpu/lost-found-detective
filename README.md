@@ -48,7 +48,7 @@ Nothing is returned on a score alone: a match always passes through an ownership
 | Full loop, one page | Report a lost/found item → vision + matching → ownership questions → handover plan + collection code → desk lookup. No account wall, so a judge can walk the whole flow in three minutes. |
 | Deterministic decision core | Six weighted signals in `shared/matching.ts`; every contribution is shown as a plain-language reason next to the score. |
 | Agentic where it matters | Gemini reads photos and writes/grades ownership questions; a failed or slow call degrades to a deterministic fallback instead of blocking the request. |
-| Tests | **98 tests** across 9 files, no network or API key required (`npm test`). |
+| Tests | **99 tests** across 9 files, no network or API key required (`npm test`). |
 | Accessibility | Lighthouse **100 / 100 / 100** (accessibility, best practices, SEO). |
 | Security | Magic-byte upload checks, PII redaction in public projections, rate limiting, five-attempt ownership cap, CSP and hardened headers. |
 | Performance | Production bundle **181 kB / 58 kB gzip**; in-memory matching at campus scale in single-digit milliseconds (see Benchmarks). |
@@ -110,6 +110,7 @@ number, and why `tests/claims.test.ts` and `tests/api.test.ts` can assert it dir
 | Fake or renamed upload | Magic-byte check for JPEG/PNG/WebP after upload, 8 MB cap, one file, random UUID names, invalid files deleted. | `tests/hardening.test.ts`, `tests/api.test.ts` (“rejects a renamed non-image”). |
 | Contact leakage through free text | Emails and 10+ digit phone numbers replaced with `[contact hidden]` in the public projection; originals stay server-side. | `tests/claims.test.ts`, `tests/api.test.ts` (“redacts contact details pasted into a description”). |
 | Ownership brute force | Every match records attempts; five failed checks lock the card and point the claimant to staff. Confirmed results cannot be relitigated. | `tests/api.test.ts` (“locks a match after five failed attempts”). |
+| Answer-key leakage | Expected answers stay server-side. Every match response passes through `toPublicMatch`, which keeps the question but blanks `expected`, so the network tab cannot reveal the rubric. | `tests/claims.test.ts`, `tests/api.test.ts`. |
 | Request flooding | Sliding-window limits on report creation, verification and code lookup, keyed by client IP with `Retry-After`. | `tests/hardening.test.ts` (limiter unit tests). |
 | Prompt injection | Fixed system prompts; report text is passed as data. The grader is explicitly told that answers copied from the public report are evidence *against* ownership. | `server/vision.ts`, `server/verification.ts` prompts. |
 | Cross-site framing / script injection | CSP, `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, no inline event handlers, no user HTML rendered. | Response headers in `server/index.ts`; Lighthouse best-practices 100. |
@@ -160,7 +161,7 @@ larger deployment needs durable multi-instance storage.
 ## Testing
 
 ```bash
-npm test          # 98 tests, no network required
+npm test          # 99 tests, no network required
 npm run test:watch
 ```
 
@@ -434,9 +435,12 @@ the right. Toggle dark mode from the header; the choice persists.
    with per-agent milliseconds. A failed vision call is shown as a degraded step, not a
    dead request.
 4. **1:40 — Verify.** Open *Matches*. Read the score next to a plain-language strength
-   label and the evidence list. Answer the three questions with specific non-public detail
-   (12+ words total in demo mode). A confirmed verdict issues a collection code and a
-   handover plan.
+   label and the evidence list. Answer the three questions **in the order they are asked**
+   with specific non-public detail (12+ words total in demo mode). Gemini marks answers
+   that are swapped between questions as inconsistent. For the seeded backpack persona,
+   usable details are: inside — a black umbrella, a spiral notebook and a blue water bottle;
+   luggage tag — name and hostel room written in black ink; front pocket — a small silver
+   key. A confirmed verdict issues a collection code and a handover plan.
 5. **2:30 — Desk.** Open *Collect an item*, paste the code, and show the desk view: found
    item, first name only, handover text. The code is normalised, so `lf 7k2q`, `LF7K2Q` and
    `LF-7K2Q` all work.

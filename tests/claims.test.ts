@@ -4,6 +4,7 @@ import {
   firstName,
   generateClaimCode,
   normaliseClaimCode,
+  toPublicMatch,
   toPublicReport,
   uniqueClaimCode,
 } from "../server/claims.ts";
@@ -116,6 +117,26 @@ describe("toPublicReport", () => {
       }),
     );
     expect(publicReport.visionSummary).toBe("A navy canvas backpack.");
+  });
+});
+
+describe("toPublicMatch", () => {
+  it("keeps the question but removes the grader's expected answer", () => {
+    const publicMatch = toPublicMatch(
+      match({
+        challenges: [
+          {
+            id: "contents",
+            question: "What was inside the front pocket?",
+            expected: "A silver key and a folded bus ticket.",
+          },
+        ],
+      }),
+    );
+
+    expect(publicMatch.challenges[0]?.question).toContain("front pocket");
+    expect(publicMatch.challenges[0]?.expected).toBe("");
+    expect(JSON.stringify(publicMatch)).not.toContain("silver key");
   });
 });
 

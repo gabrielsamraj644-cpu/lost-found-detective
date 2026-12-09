@@ -74,6 +74,25 @@ export function toPublicReport(report: ItemReport): PublicReport {
   };
 }
 
+/**
+ * A match as the browser is allowed to see it.
+ *
+ * The `expected` field is the grader's private rubric: if it reached the
+ * browser, an impostor could read the answer key from the network tab and
+ * defeat the ownership check. The server keeps the full challenge object for
+ * grading; every HTTP response uses this projection instead.
+ */
+export function toPublicMatch(match: MatchCandidate): MatchCandidate {
+  return {
+    ...match,
+    challenges: match.challenges.map((challenge) => ({
+      id: challenge.id,
+      question: challenge.question,
+      expected: "",
+    })),
+  };
+}
+
 /** First name only — enough for a handover, not enough to be a contact list. */
 export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "the owner";
