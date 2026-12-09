@@ -1,0 +1,57 @@
+# Netlify hosts the built SPA and proxies API traffic to the Cloud Run service.
+#
+# The browser only ever talks to one origin, so there is no CORS setup and no
+# API base URL to configure in the client. Replace YOUR-SERVICE below with the
+# host Cloud Run prints after the first deploy:
+#
+#   gcloud run services describe lost-found-detective \
+#     --region asia-south1 --format='value(status.url)'
+#
+# The API must be deployed and publicly reachable before this site will work.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# API and uploads are proxied to Cloud Run. Keep these rules before the SPA
+# fallback, otherwise /api/* would be answered with index.html.
+[[redirects]]
+  from = "/api/*"
+  to = "https://YOUR-SERVICE.run.app/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/uploads/*"
+  to = "https://YOUR-SERVICE.run.app/uploads/:splat"
+  status = 200
+  force = true
+
+# Client-side routing: every other path renders the app shell.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://api.fontshare.com https://fonts.googleapis.com; font-src 'self' data: https://cdn.fontshare.com https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+# Hashed bundle files never change, so they can be cached forever.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

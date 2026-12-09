@@ -1,7 +1,7 @@
 /**
  * Theme handling.
  *
- * Light is the default for everyone. A visitor who picks dark keeps it on the
+ * Dark is the default for everyone. A visitor who picks light keeps it on the
  * next visit, and the choice is applied to <html data-theme> before first paint
  * (see index.html) so there is no flash.
  */
@@ -11,9 +11,9 @@ export const THEME_KEY = "lfd-theme";
 
 export function readTheme(): Theme {
   try {
-    return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 

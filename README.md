@@ -204,8 +204,8 @@ Verified with Lighthouse: **100 / 100 accessibility**, 100 best practices, 100 S
   match"), and every trace step has an icon *and* a text status.
 - Both themes meet WCAG AA contrast, enforced by bumping muted text and the accent until
   Lighthouse reported zero failures.
-- Light is the default theme; dark is an explicit, remembered opt-in applied before first
-  paint so there is no flash.
+- Dark is the default theme; a visitor who picks light keeps it, and the saved choice is
+  applied before first paint so there is no flash.
 
 ## Efficiency
 
@@ -361,6 +361,26 @@ and deploys to Cloud Run with `--allow-unauthenticated`, `PORT=8080`, 1 vCPU / 5
 `GEMINI_API_KEY` mounted from Secret Manager. Uploads and state live under `/tmp`, which is
 writable in the container; on a scale-to-zero instance they are intentionally ephemeral.
 
+### Deploying the frontend to Netlify (optional)
+
+Netlify can serve the SPA, but it cannot run this Express API as-is: the store is
+in-memory and uploads are written to disk, so a serverless function would lose state
+between requests. The included `netlify.toml` therefore publishes `dist/` and proxies
+`/api/*` and `/uploads/*` to the Cloud Run service, which keeps the browser on one origin
+and avoids CORS entirely.
+
+1. Deploy the API to Cloud Run first (above) and copy the URL it prints.
+2. Replace `YOUR-SERVICE` in the two `[[redirects]]` blocks in `netlify.toml`.
+3. Push, then in Netlify choose **Add new site → Import an existing project → GitHub** and
+   pick `lost-found-detective`. The build command (`npm run build`) and publish directory
+   (`dist`) come from `netlify.toml`; no environment variables are needed.
+4. Smoke-test the Netlify URL end to end: report → verify → collection code → desk.
+
+`GEMINI_API_KEY` stays on Cloud Run and never reaches Netlify. If the API moves, update both
+redirects. Netlify's proxy buffers uploads, so keep demo photos comfortably below 6 MB; the
+seeded photo already is. Netlify is a presentation layer here, not a replacement for the
+Cloud Run requirement.
+
 ### Architecture
 
 ```
@@ -420,7 +440,7 @@ Then open <http://localhost:5173>:
    *Collect an item* to see exactly what the desk sees.
 
 Or file a fresh report on the **Report an item** tab and watch the agent trace fill in on
-the right. Toggle dark mode from the header; the choice persists.
+the right. Dark is the default; the header toggles light, and the choice persists.
 
 ### Three-minute judging script
 
@@ -444,7 +464,7 @@ the right. Toggle dark mode from the header; the choice persists.
 5. **2:30 — Desk.** Open *Collect an item*, paste the code, and show the desk view: found
    item, first name only, handover text. The code is normalised, so `lf 7k2q`, `LF7K2Q` and
    `LF-7K2Q` all work.
-6. **2:50 — Motion and accessibility.** Toggle dark mode. Nothing depends on animation:
+6. **2:50 — Motion and accessibility.** Toggle the light theme. Nothing depends on animation:
    content renders visible by default, a settle timer snaps it to the final state if frames
    stall, and `prefers-reduced-motion` turns the entrance off.
 
